@@ -1,0 +1,15 @@
+{
+  "task": "SuperMimic-Spray-T3",
+  "algorithm": "SuperMimic (gencoord representation, differentiable WM + BPTT actor-critic)",
+  "actor_obs": "proprio",
+  "history_length": 10,
+  "num_actions": 31,
+  "action_rate_hz": 50,
+  "obs_dims": {
+    "actor": 99,
+    "critic": 305,
+    "full_state": 75,
+    "goal": 710
+  },
+  "git_note": "vendored mjlab 1.6 / supermimic 5fb92297"
+}

@@ -1,0 +1,22 @@
+{
+  "wall_x": 0.7,
+  "wall_normal": [1.0, 0.0, 0.0],
+  "standoff_target_m": 0.4,
+  "nozzle_offset_wrist": [0.0, 0.1, 0.0],
+  "nozzle_axis_wrist": [0.0, 0.0, -1.0],
+  "angle_min_deg": 60.0,
+  "angle_zero_deg": 45.0,
+  "sigma_angle_deg": 8.0,
+  "sigma_nozzle_m": 0.03,
+  "sigma_path_m": 0.04,
+  "sigma_standoff_m": 0.025,
+  "path_window": 25,
+  "weights": {
+    "nozzle": 2.0,
+    "angle": 1.5,
+    "standoff": 0.5,
+    "base": 0.1,
+    "vel_limit": 0.5,
+    "action_rate": -0.05
+  }
+}

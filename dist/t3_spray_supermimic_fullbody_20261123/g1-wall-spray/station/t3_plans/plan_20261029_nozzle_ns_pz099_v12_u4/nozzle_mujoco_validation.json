@@ -1,0 +1,23 @@
+{
+ "plan": "/home/yang/桌面/scan-plan-spray/g1-wall-spray/station/t3_plans/plan_20261029_nozzle_ns_pz099_v12_u4",
+ "scene": "/home/yang/桌面/scan-plan-spray/g1-wall-spray/models/tiangong3_mjcf/tiangong3_scene.xml",
+ "frames_total": 5006,
+ "frames_used": 5006,
+ "wall_hit_err_mm": {
+  "max": 3.7187808213183446,
+  "mean": 1.0869976998656092,
+  "p95": 1.7399912257182673
+ },
+ "nozzle_vs_target_mm": {
+  "max": 1.9485731977512837,
+  "mean": 0.9708811750407119,
+  "p95": 1.4703066466296808
+ },
+ "hand_down_err": {
+  "max": 1.993418553408964,
+  "mean": 0.927222030100781
+ },
+ "t_wp_source": "trajectory.npz:t_wp",
+ "duration_s": 166.85373338575366,
+ "note": "wall_hit_err 含 05 的 30Hz 三次样条插值; IK 路点误差见 trajectory_meta.json.nozzle_pos_err_mm"
+}

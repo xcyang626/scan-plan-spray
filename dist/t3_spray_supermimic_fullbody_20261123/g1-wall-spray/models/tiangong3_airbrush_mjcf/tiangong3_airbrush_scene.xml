@@ -1,0 +1,260 @@
+<?xml version="1.0"?>
+<!-- 由 scripts/35_urdf_view_mujoco.py 从 tiangong3.urdf 生成, 勿手改 -->
+<mujoco model="tiangong3_view">
+  <compiler angle="radian" meshdir="meshes/" balanceinertia="true"/>
+  <option timestep="0.002" cone="elliptic" impratio="10"/>
+  <statistic center="-0.0034 -0.0075 0.8413" extent="1.6827"/>
+  <visual>
+    <global offwidth="1920" offheight="1440"/>
+    <headlight ambient="0.26 0.26 0.27" diffuse="0.45 0.45 0.45" specular="0.20 0.20 0.20"/>
+  </visual>
+  <default>
+    <default class="view">
+      <joint damping="0.4" armature="0.02" frictionloss="0.05"/>
+      <geom contype="0" conaffinity="0" rgba="0.76 0.77 0.80 1" group="1"/>
+    </default>
+  </default>
+  <asset>
+    <mesh name="pelvis" file="pelvis.obj"/>
+    <mesh name="hip_pitch_l_link" file="hip_pitch_l_link.STL"/>
+    <mesh name="hip_roll_l_link" file="hip_roll_l_link.STL"/>
+    <mesh name="hip_yaw_l_link" file="hip_yaw_l_link.STL"/>
+    <mesh name="knee_pitch_l_link" file="knee_pitch_l_link.STL"/>
+    <mesh name="ankle_pitch_l_link" file="ankle_pitch_l_link.STL"/>
+    <mesh name="ankle_roll_l_link" file="ankle_roll_l_link.STL"/>
+    <mesh name="hip_pitch_r_link" file="hip_pitch_r_link.STL"/>
+    <mesh name="hip_roll_r_link" file="hip_roll_r_link.STL"/>
+    <mesh name="hip_yaw_r_link" file="hip_yaw_r_link.STL"/>
+    <mesh name="knee_pitch_r_link" file="knee_pitch_r_link.STL"/>
+    <mesh name="ankle_pitch_r_link" file="ankle_pitch_r_link.STL"/>
+    <mesh name="ankle_roll_r_link" file="ankle_roll_r_link.STL"/>
+    <mesh name="imu_waist_link" file="imu_waist_link.STL"/>
+    <mesh name="waist_yaw_link" file="waist_yaw_link.STL"/>
+    <mesh name="waist_roll_link" file="waist_roll_link.STL"/>
+    <mesh name="waist_pitch_link" file="waist_pitch_link.obj"/>
+    <mesh name="camera_body_front_link" file="camera_body_front_link.STL"/>
+    <mesh name="imu_head_link" file="imu_head_link.STL"/>
+    <mesh name="radar_head_link" file="radar_head_link.STL"/>
+    <mesh name="head_yaw_link" file="head_yaw_link.STL"/>
+    <mesh name="head_pitch_link" file="head_pitch_link.STL"/>
+    <mesh name="camera_head_link" file="camera_head_link.STL"/>
+    <mesh name="shoulder_pitch_l_link" file="shoulder_pitch_l_link.STL"/>
+    <mesh name="shoulder_roll_l_link" file="shoulder_roll_l_link.STL"/>
+    <mesh name="shoulder_yaw_l_link" file="shoulder_yaw_l_link.STL"/>
+    <mesh name="elbow_pitch_l_link" file="elbow_pitch_l_link.STL"/>
+    <mesh name="elbow_yaw_l_link" file="elbow_yaw_l_link.STL"/>
+    <mesh name="wrist_pitch_l_link" file="wrist_pitch_l_link.STL"/>
+    <mesh name="wrist_roll_l_link" file="wrist_roll_l_link.STL"/>
+    <mesh name="left_tcp_link" file="left_tcp_link.STL"/>
+    <mesh name="shoulder_pitch_r_link" file="shoulder_pitch_r_link.STL"/>
+    <mesh name="shoulder_roll_r_link" file="shoulder_roll_r_link.STL"/>
+    <mesh name="shoulder_yaw_r_link" file="shoulder_yaw_r_link.STL"/>
+    <mesh name="elbow_pitch_r_link" file="elbow_pitch_r_link.STL"/>
+    <mesh name="elbow_yaw_r_link" file="elbow_yaw_r_link.STL"/>
+    <mesh name="wrist_pitch_r_link" file="wrist_pitch_r_link.STL"/>
+    <mesh name="wrist_roll_r_link" file="wrist_roll_r_link.STL"/>
+    <mesh name="airbrush_link" file="airbrush_link.STL"/>
+    <texture name="sky" type="skybox" builtin="gradient" rgb1="0.30 0.34 0.40"
+             rgb2="0.02 0.02 0.03" width="512" height="3072"/>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.62 0.64 0.68"
+             rgb2="0.50 0.52 0.56" width="512" height="512"/>
+    <material name="grid" texture="grid" texrepeat="10 10" reflectance="0.12"/>
+  </asset>
+  <worldbody>
+    <light name="key" pos="2.0 -1.8 2.6" dir="-0.55 0.5 -1" directional="true"
+           diffuse="0.60 0.60 0.57" specular="0.20 0.20 0.20" castshadow="false"/>
+    <light name="fill" pos="-2.0 -1.6 1.8" dir="0.7 0.6 -0.6" directional="true"
+           diffuse="0.20 0.21 0.24"/>
+    <geom name="floor" type="plane" size="12 12 0.05" pos="0 0 0" material="grid"
+          contype="0" conaffinity="0"/>
+    <camera name="three_quarter" pos="2.0 -2.2 1.55" mode="targetbody" target="pelvis"
+            xyaxes="0.74 0.67 0 -0.28 0.31 0.91"/>
+    <body name="pelvis" pos="0 0 1.01663">
+      <inertial pos="-0.000924 0.000347 -0.054631" mass="11.5286" fullinertia="0.070798 0.064805 0.050003 -0.00036 -0.001294 9.8e-05"/>
+      <geom name="pelvis_vis" class="view" type="mesh" mesh="pelvis" rgba="0.7529 0.7529 0.7529 1"/>
+      <body name="hip_pitch_l_link" pos="-0.00010305 0.076815 -0.11847" quat="0.996195 -0.0871543 -5.84587e-05 0.000668198">
+        <inertial pos="0.009185 0.069598 -0.024259" mass="2.37312" fullinertia="0.005046 0.003578 0.003817 -0.000155 9.6e-05 0.000158"/>
+        <joint name="hip_pitch_l_joint" type="hinge" axis="0 1 0" range="-3.05433 2.79253" limited="true"/>
+        <geom name="hip_pitch_l_link_vis" class="view" type="mesh" mesh="hip_pitch_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+        <body name="hip_roll_l_link" pos="0 0.073992 -0.026966" quat="0.996195 0.0871543 0 0">
+          <inertial pos="-0.001737 -9.9e-05 -0.038553" mass="0.539594" fullinertia="0.001041 0.001685 0.001409 3e-06 1.3e-05 -1e-06"/>
+          <joint name="hip_roll_l_joint" type="hinge" axis="1 0 0" range="-0.418879 2.61799" limited="true"/>
+          <geom name="hip_roll_l_link_vis" class="view" type="mesh" mesh="hip_roll_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+          <body name="hip_yaw_l_link" pos="0 0 -0.0785" quat="1 0 0 0">
+            <inertial pos="0.001492 -0.023508 -0.126309" mass="5.56215" fullinertia="0.041861 0.039333 0.013727 -0.000278 -6.5e-05 -0.002505"/>
+            <joint name="hip_yaw_l_joint" type="hinge" axis="0 0 1" range="-1.39626 4.45059" limited="true"/>
+            <geom name="hip_yaw_l_link_vis" class="view" type="mesh" mesh="hip_yaw_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+            <body name="knee_pitch_l_link" pos="-0.012927 0 -0.30599" quat="1 0 0 0">
+              <inertial pos="0.024251 0.000717 -0.15523" mass="2.94534" fullinertia="0.0322 0.032444 0.003428 -3.2e-05 -0.001266 -0.000495"/>
+              <joint name="knee_pitch_l_joint" type="hinge" axis="0 1 0" range="-0.0872665 2.53073" limited="true"/>
+              <geom name="knee_pitch_l_link_vis" class="view" type="mesh" mesh="knee_pitch_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+              <body name="ankle_pitch_l_link" pos="0 0 -0.4" quat="1 0 0 0">
+                <inertial pos="0 0 0" mass="0.142658" fullinertia="2.3e-05 3.2e-05 4.9e-05 0 0 0"/>
+                <joint name="ankle_pitch_l_joint" type="hinge" axis="0 1 0" range="-1.18682 0.523599" limited="true"/>
+                <geom name="ankle_pitch_l_link_vis" class="view" type="mesh" mesh="ankle_pitch_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+                <body name="ankle_roll_l_link" pos="0 0 0" quat="1 0 0 0">
+                  <inertial pos="0.024536 -1.7e-05 -0.033593" mass="0.888892" fullinertia="0.000779 0.004839 0.005126 -1e-06 0.000255 1e-06"/>
+                  <joint name="ankle_roll_l_joint" type="hinge" axis="1 0 0" range="-0.523599 0.523599" limited="true"/>
+                  <geom name="ankle_roll_l_link_vis" class="view" type="mesh" mesh="ankle_roll_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="hip_pitch_r_link" pos="0.00010305 -0.076815 -0.11847" quat="0.996195 0.0871543 5.84587e-05 0.000668198">
+        <inertial pos="0.009185 -0.069598 -0.024259" mass="2.37312" fullinertia="0.005046 0.003578 0.003817 0.000155 9.6e-05 -0.000158"/>
+        <joint name="hip_pitch_r_joint" type="hinge" axis="0 1 0" range="-3.05433 2.79253" limited="true"/>
+        <geom name="hip_pitch_r_link_vis" class="view" type="mesh" mesh="hip_pitch_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+        <body name="hip_roll_r_link" pos="0 -0.073992 -0.026966" quat="0.996195 -0.0871543 0 0">
+          <inertial pos="-0.001737 9.9e-05 -0.038553" mass="0.539594" fullinertia="0.001041 0.001685 0.001409 -3e-06 1.3e-05 1e-06"/>
+          <joint name="hip_roll_r_joint" type="hinge" axis="1 0 0" range="-2.61799 0.418879" limited="true"/>
+          <geom name="hip_roll_r_link_vis" class="view" type="mesh" mesh="hip_roll_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+          <body name="hip_yaw_r_link" pos="0 0 -0.0785" quat="1 0 0 0">
+            <inertial pos="0.001492 0.023508 -0.126309" mass="5.56215" fullinertia="0.041861 0.039333 0.013727 0.000278 -6.5e-05 0.002505"/>
+            <joint name="hip_yaw_r_joint" type="hinge" axis="0 0 1" range="-4.45059 1.39626" limited="true"/>
+            <geom name="hip_yaw_r_link_vis" class="view" type="mesh" mesh="hip_yaw_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+            <body name="knee_pitch_r_link" pos="-0.012927 0 -0.30599" quat="1 0 0 0">
+              <inertial pos="0.024251 -0.000717 -0.15523" mass="2.94534" fullinertia="0.0322 0.032444 0.003428 3.2e-05 -0.001266 0.000495"/>
+              <joint name="knee_pitch_r_joint" type="hinge" axis="0 1 0" range="-0.0872665 2.53073" limited="true"/>
+              <geom name="knee_pitch_r_link_vis" class="view" type="mesh" mesh="knee_pitch_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+              <body name="ankle_pitch_r_link" pos="0 0 -0.4" quat="1 0 0 0">
+                <inertial pos="0 0 0" mass="0.142658" fullinertia="2.3e-05 3.2e-05 4.9e-05 0 0 0"/>
+                <joint name="ankle_pitch_r_joint" type="hinge" axis="0 1 0" range="-1.18682 0.523599" limited="true"/>
+                <geom name="ankle_pitch_r_link_vis" class="view" type="mesh" mesh="ankle_pitch_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+                <body name="ankle_roll_r_link" pos="0 0 0" quat="1 0 0 0">
+                  <inertial pos="0.024536 1.7e-05 -0.033593" mass="0.888892" fullinertia="0.000779 0.004839 0.005126 1e-06 0.000255 -1e-06"/>
+                  <joint name="ankle_roll_r_joint" type="hinge" axis="1 0 0" range="-0.523599 0.523599" limited="true"/>
+                  <geom name="ankle_roll_r_link_vis" class="view" type="mesh" mesh="ankle_roll_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="imu_waist_link" pos="-0.081641 -0.00010952 -0.063057" quat="-2.59903e-06 -0.707565 0.706648 2.59566e-06">
+        <inertial pos="0.001734 0.001046 -0.009253" mass="0.008" fullinertia="1e-06 1e-06 1e-06 0 0 0"/>
+        <geom name="imu_waist_link_vis" class="view" type="mesh" mesh="imu_waist_link" rgba="0.7529 0.7529 0.7529 1"/>
+      </body>
+      <body name="waist_yaw_link" pos="0 0 0" quat="1 0 0 0.00067075">
+        <inertial pos="-0.002204 -0.001068 0.038101" mass="1.9088" fullinertia="0.003059 0.003274 0.002192 -6.7e-05 0.000212 8.7e-05"/>
+        <joint name="waist_yaw_joint" type="hinge" axis="0 0 1" range="-2.61799 3.22886" limited="true"/>
+        <geom name="waist_yaw_link_vis" class="view" type="mesh" mesh="waist_yaw_link" rgba="0.7529 0.7529 0.7529 1"/>
+        <body name="waist_roll_link" pos="0 0 0.083796" quat="1 0 0 0">
+          <inertial pos="-0.007616 -0.005361 0.069902" mass="3.99599" fullinertia="0.016265 0.008993 0.016642 0.000799 1.5e-05 9.2e-05"/>
+          <joint name="waist_roll_joint" type="hinge" axis="1 0 0" range="-0.436332 0.436332" limited="true"/>
+          <geom name="waist_roll_link_vis" class="view" type="mesh" mesh="waist_roll_link" rgba="0.7529 0.7529 0.7529 1"/>
+          <body name="waist_pitch_link" pos="0 0 0.078424" quat="1 0 0 0">
+            <inertial pos="-0.000234 0.001537 0.180095" mass="10.4006" fullinertia="0.164553 0.128955 0.098971 -0.000105 0.005502 0.000409"/>
+            <joint name="waist_pitch_joint" type="hinge" axis="0 1 0" range="-0.523599 0.872665" limited="true"/>
+            <geom name="waist_pitch_link_vis" class="view" type="mesh" mesh="waist_pitch_link" rgba="0.7529 0.7529 0.7529 1"/>
+            <body name="camera_body_front_link" pos="0.092709 -0.02375 0.039976" quat="0.21264 0.674376 0.674378 0.212641">
+              <inertial pos="0.010986 -0.000307 -0.016475" mass="0.1" fullinertia="1.6e-05 8e-05 7.7e-05 0 0 0"/>
+              <geom name="camera_body_front_link_vis" class="view" type="mesh" mesh="camera_body_front_link" rgba="0.7529 0.7529 0.7529 1"/>
+            </body>
+            <body name="imu_head_link" pos="-0.057551 0 0.42777" quat="-2.59734e-06 -0.707105 0.707108 2.59735e-06">
+              <inertial pos="0.001734 0.001046 -0.009253" mass="0.008" fullinertia="1e-06 1e-06 1e-06 0 0 0"/>
+              <geom name="imu_head_link_vis" class="view" type="mesh" mesh="imu_head_link" rgba="0.7529 0.7529 0.7529 1"/>
+            </body>
+            <body name="radar_head_link" pos="0.00022262 0 0.38237" quat="-2.59734e-06 0.707105 0.707108 -2.59735e-06">
+              <inertial pos="-0.0002 -6e-06 -0.017365" mass="0.265" fullinertia="0.000124 0.000133 0.000132 0 0 0"/>
+              <geom name="radar_head_link_vis" class="view" type="mesh" mesh="radar_head_link" rgba="0.7529 0.7529 0.7529 1"/>
+            </body>
+            <body name="head_yaw_link" pos="0.00022262 0 0.43727" quat="1 0 0 0">
+              <inertial pos="0.014806 -0.000947 0.027077" mass="0.968233" fullinertia="0.001922 0.00169 0.002505 7.1e-05 -2.6e-05 4.8e-05"/>
+              <joint name="head_yaw_joint" type="hinge" axis="0 0 1" range="-1.0472 1.0472" limited="true"/>
+              <geom name="head_yaw_link_vis" class="view" type="mesh" mesh="head_yaw_link" rgba="0.7529 0.7529 0.7529 1"/>
+              <body name="head_pitch_link" pos="0.0689 -5.5575e-05 -0.0008" quat="1 0 0 0">
+                <inertial pos="-0.001423 0.00218 -3.6e-05" mass="0.087922" fullinertia="0.000106 2.7e-05 9.9e-05 2e-06 0 0"/>
+                <joint name="head_pitch_joint" type="hinge" axis="0 1 0" range="-0.872665 0.261799" limited="true"/>
+                <geom name="head_pitch_link_vis" class="view" type="mesh" mesh="head_pitch_link" rgba="0.7529 0.7529 0.7529 1"/>
+                <body name="camera_head_link" pos="0.01555 0.011078 0" quat="0.499998 -0.5 0.500002 -0.5">
+                  <inertial pos="0.010986 -0.000307 -0.016475" mass="0.1" fullinertia="1.6e-05 8e-05 7.7e-05 0 0 0"/>
+                  <geom name="camera_head_link_vis" class="view" type="mesh" mesh="camera_head_link" rgba="0.7529 0.7529 0.7529 1"/>
+                </body>
+              </body>
+            </body>
+            <body name="shoulder_pitch_l_link" pos="0 0.14552 0.18664" quat="0.999048 0.0436192 0 0">
+              <inertial pos="0.007443 0.062042 -2.5e-05" mass="0.990828" fullinertia="0.000709 0.001055 0.001308 -2.5e-05 -1e-06 0"/>
+              <joint name="shoulder_pitch_l_joint" type="hinge" axis="0 1 0" range="-2.84489 2.84489" limited="true"/>
+              <geom name="shoulder_pitch_l_link_vis" class="view" type="mesh" mesh="shoulder_pitch_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+              <body name="shoulder_roll_l_link" pos="0 0.0678 0" quat="1 0 0 0">
+                <inertial pos="0.000677 -0.000524 -0.048872" mass="0.444503" fullinertia="0.000824 0.001017 0.000573 -1e-06 -3.3e-05 -5e-06"/>
+                <joint name="shoulder_roll_l_joint" type="hinge" axis="1 0 0" range="-0.191986 3.33358" limited="true"/>
+                <geom name="shoulder_roll_l_link_vis" class="view" type="mesh" mesh="shoulder_roll_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+                <body name="shoulder_yaw_l_link" pos="0 0 -0.1004" quat="1 0 0 0">
+                  <inertial pos="0.010088 0.004252 -0.094438" mass="1.53899" fullinertia="0.008548 0.008121 0.001454 -4.7e-05 0.000995 0.000389"/>
+                  <joint name="shoulder_yaw_l_joint" type="hinge" axis="0 0 1" range="-2.84489 2.84489" limited="true"/>
+                  <geom name="shoulder_yaw_l_link_vis" class="view" type="mesh" mesh="shoulder_yaw_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+                  <body name="elbow_pitch_l_link" pos="0.02 0 -0.1596" quat="1 0 0 0">
+                    <inertial pos="-0.017193 0.00062 -0.061208" mass="0.780806" fullinertia="0.001481 0.001337 0.000807 -6e-06 -0.000114 -2.7e-05"/>
+                    <joint name="elbow_pitch_l_joint" type="hinge" axis="0 1 0" range="-2.54818 0.191986" limited="true"/>
+                    <geom name="elbow_pitch_l_link_vis" class="view" type="mesh" mesh="elbow_pitch_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+                    <body name="elbow_yaw_l_link" pos="-0.02 0 -0.104" quat="1 0 0 0">
+                      <inertial pos="-0.000303 0.004732 -0.05189" mass="0.36493" fullinertia="0.000521 0.000406 0.000293 -1e-06 1e-06 1.7e-05"/>
+                      <joint name="elbow_yaw_l_joint" type="hinge" axis="0 0 1" range="-2.84489 2.84489" limited="true"/>
+                      <geom name="elbow_yaw_l_link_vis" class="view" type="mesh" mesh="elbow_yaw_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+                      <body name="wrist_pitch_l_link" pos="0 0 -0.0944" quat="1 0 0 0">
+                        <inertial pos="-0.000656 -0.000789 -0.02945" mass="1.08923" fullinertia="0.0018 0.001748 0.000788 -1e-06 -2.5e-05 3e-05"/>
+                        <joint name="wrist_pitch_l_joint" type="hinge" axis="0 1 0" range="-1.32645 1.32645" limited="true"/>
+                        <geom name="wrist_pitch_l_link_vis" class="view" type="mesh" mesh="wrist_pitch_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+                        <body name="wrist_roll_l_link" pos="0 0 -0.062" quat="1 0 0 0">
+                          <inertial pos="0.01576 9e-06 -0.022038" mass="0.154081" fullinertia="0.000101 0.000121 9.3e-05 0 -4.1e-05 0"/>
+                          <joint name="wrist_roll_l_joint" type="hinge" axis="1 0 0" range="-1.32645 1.32645" limited="true"/>
+                          <geom name="wrist_roll_l_link_vis" class="view" type="mesh" mesh="wrist_roll_l_link" rgba="0.7529 0.7529 0.7529 1"/>
+                          <body name="left_tcp_link" pos="0 0 -0.044" quat="1 0 0 0">
+                            <inertial pos="0.003196 -0.005115 -0.052617" mass="0.425076" fullinertia="0.000498 0.000608 0.000392 1.6e-05 -2e-06 -4.6e-05"/>
+                            <geom name="left_tcp_link_vis" class="view" type="mesh" mesh="left_tcp_link" rgba="0.7529 0.7529 0.7529 1"/>
+                          </body>
+                        </body>
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+            <body name="shoulder_pitch_r_link" pos="0 -0.14552 0.18664" quat="0.999048 -0.0436192 0 0">
+              <inertial pos="0.007443 -0.062042 -2.5e-05" mass="0.990828" fullinertia="0.000709 0.001055 0.001308 2.5e-05 -1e-06 0"/>
+              <joint name="shoulder_pitch_r_joint" type="hinge" axis="0 1 0" range="-2.84489 2.84489" limited="true"/>
+              <geom name="shoulder_pitch_r_link_vis" class="view" type="mesh" mesh="shoulder_pitch_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+              <body name="shoulder_roll_r_link" pos="0 -0.0678 0" quat="1 0 0 0">
+                <inertial pos="0.000677 0.000524 -0.048872" mass="0.444503" fullinertia="0.000824 0.001017 0.000573 1e-06 -3.3e-05 5e-06"/>
+                <joint name="shoulder_roll_r_joint" type="hinge" axis="1 0 0" range="-3.33358 0.191986" limited="true"/>
+                <geom name="shoulder_roll_r_link_vis" class="view" type="mesh" mesh="shoulder_roll_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+                <body name="shoulder_yaw_r_link" pos="0 0 -0.1004" quat="1 0 0 0">
+                  <inertial pos="0.010088 -0.004252 -0.094438" mass="1.53899" fullinertia="0.008548 0.008121 0.001454 4.7e-05 0.000995 -0.000389"/>
+                  <joint name="shoulder_yaw_r_joint" type="hinge" axis="0 0 1" range="-2.84489 2.84489" limited="true"/>
+                  <geom name="shoulder_yaw_r_link_vis" class="view" type="mesh" mesh="shoulder_yaw_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+                  <body name="elbow_pitch_r_link" pos="0.02 0 -0.1596" quat="1 0 0 0">
+                    <inertial pos="-0.017193 -0.00062 -0.061208" mass="0.780806" fullinertia="0.001481 0.001337 0.000807 6e-06 -0.000114 2.7e-05"/>
+                    <joint name="elbow_pitch_r_joint" type="hinge" axis="0 1 0" range="-2.54818 0.191986" limited="true"/>
+                    <geom name="elbow_pitch_r_link_vis" class="view" type="mesh" mesh="elbow_pitch_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+                    <body name="elbow_yaw_r_link" pos="-0.02 0 -0.104" quat="1 0 0 0">
+                      <inertial pos="-0.000303 -0.004732 -0.05189" mass="0.36493" fullinertia="0.000521 0.000406 0.000293 1e-06 1e-06 -1.7e-05"/>
+                      <joint name="elbow_yaw_r_joint" type="hinge" axis="0 0 1" range="-2.84489 2.84489" limited="true"/>
+                      <geom name="elbow_yaw_r_link_vis" class="view" type="mesh" mesh="elbow_yaw_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+                      <body name="wrist_pitch_r_link" pos="0 0 -0.0944" quat="1 0 0 0">
+                        <inertial pos="-0.000656 0.000789 -0.02945" mass="1.08923" fullinertia="0.0018 0.001748 0.000788 1e-06 -2.5e-05 -3e-05"/>
+                        <joint name="wrist_pitch_r_joint" type="hinge" axis="0 1 0" range="-1.32645 1.32645" limited="true"/>
+                        <geom name="wrist_pitch_r_link_vis" class="view" type="mesh" mesh="wrist_pitch_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+                        <body name="wrist_roll_r_link" pos="0 0 -0.062" quat="1 0 0 0">
+                          <inertial pos="0.01576 -9e-06 -0.022038" mass="0.154081" fullinertia="0.000101 0.000121 9.3e-05 0 -4.1e-05 0"/>
+                          <joint name="wrist_roll_r_joint" type="hinge" axis="1 0 0" range="-1.32645 1.32645" limited="true"/>
+                          <geom name="wrist_roll_r_link_vis" class="view" type="mesh" mesh="wrist_roll_r_link" rgba="0.7529 0.7529 0.7529 1"/>
+                          <body name="airbrush_link" pos="0 0 -0.044" quat="1 0 0 0">
+                            <inertial pos="-0.073088 -0.00089748 0.015207" mass="0.32084" fullinertia="0.00017836 0.00019054 0.00010668 -1.1341e-06 9.984e-07 1.2301e-07"/>
+                            <geom name="airbrush_link_vis" class="view" type="mesh" mesh="airbrush_link" rgba="1.0 0.45 0.10 1"/>
+                          </body>
+                        </body>
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>

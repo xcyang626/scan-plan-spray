@@ -1,0 +1,159 @@
+{
+ "wall_x": 0.7,
+ "d_wrist": 0.29,
+ "stations": {
+  "base": {
+   "x": 0.0,
+   "y": 0.535
+  }
+ },
+ "method": "zigzag_oldgun14_gunquadrant_57f_trunc2row_ikfixA",
+ "gun_quadrant": {
+  "lat_wrist": [
+   -1.0,
+   0.0,
+   0.0
+  ],
+  "tilt_deg": 45.0,
+  "shoulder_off_m": 0.34885999999999995,
+  "free_band_m": 3.0,
+  "margin_m": 0.02,
+  "w_roll_solve": 0.15,
+  "w_roll_refine": 0.3,
+  "n_viol_full": 88,
+  "n_viol_okpts": 0,
+  "off_y_max_mm": 40.69660375224498,
+  "off_z_min_up_mm": -65.65766834830461,
+  "off_z_max_dn_mm": null
+ },
+ "first_seeds": 40,
+ "rng_seed": 7,
+ "safe_margin_rad": 0.03,
+ "deployable": false,
+ "n_points": 358,
+ "duration_s": 54.48911727797463,
+ "row_spans": [
+  [
+   0.14,
+   0.475,
+   null
+  ],
+  [
+   0.14,
+   0.475,
+   null
+  ],
+  [
+   0.14,
+   0.475,
+   null
+  ]
+ ],
+ "zigzag": {
+  "rows": 2,
+  "u_lo": 0.14,
+  "u_hi": 0.475,
+  "width_m": 0.33499999999999996,
+  "top_down": true,
+  "h_hi": 1.46,
+  "h_lo": 1.32,
+  "spacing_m": 0.005,
+  "n_stroke": 134,
+  "n_connector": 0
+ },
+ "squat": {
+  "enabled": false,
+  "pz_hi": 0.98,
+  "pz_lo": 0.62,
+  "pz_fixed": 0.99,
+  "pz_row": [
+   0.99,
+   0.99
+  ],
+  "pelvis_min": 0.99,
+  "pelvis_max": 0.99
+ },
+ "waist_yaw_deg": 2.0,
+ "waist_rp_deg": 0.1,
+ "waist_activity_rad": [
+  0.06981317007977318,
+  0.003490658503988659,
+  0.003490658503988659
+ ],
+ "continuity": {
+  "branch_jump_w": 12.0,
+  "w_smooth": 0.8,
+  "n_fail": 5,
+  "n_hop": 0
+ },
+ "start_return": {
+  "pre_points": 76,
+  "post_points": 121,
+  "home_q": [
+   -0.0034826,
+   0.0080023,
+   0.003652,
+   0.1425692,
+   -0.1548118,
+   -0.0070084,
+   -0.3807841,
+   0.0017313,
+   -0.0138046,
+   0.006065
+  ]
+ },
+ "base_yaw_deg": 0.0,
+ "speed_mps": 0.03,
+ "v_max_transport_rad_s": 0.1,
+ "arc_turns": {
+  "enabled": true,
+  "side": "out",
+  "mode": "ellipse",
+  "radius_m": 0.030000000000000027,
+  "speed_mps": 0.06,
+  "n_points": 28,
+  "n_segments": 1,
+  "spray": false
+ },
+ "truncation": {
+  "source_plan": "/home/yang/桌面/scan-plan-spray/g1-wall-spray/station/t3_plans/plan_BY_fast3row_arc05",
+  "kept_rows": [
+   1.46,
+   1.32
+  ],
+  "note": "保留段 q 与源计划逐点一致; 回位段为关节空间最小 jerk; 直线 0.030 / 弧线 0.060 m/s"
+ },
+ "row0_ik_patch": {
+  "patch_file": "/home/yang/桌面/scan-plan-spray/g1-wall-spray/station/t3_plans/row0_ik_patch_interp.npz",
+  "scheme": "A: 平滑优先, 保留 2 点 4.9/5.7mm",
+  "points": [
+   {
+    "i": 91,
+    "u": 0.22,
+    "old_wr_roll": -0.7598939583651094,
+    "new_wr_roll": -0.7652113635221796,
+    "pos_err_mm": 3.471081864285658,
+    "axis_err_deg": 0.09718275776225967,
+    "ik_ok": true
+   },
+   {
+    "i": 92,
+    "u": 0.225,
+    "old_wr_roll": -0.7665690640915737,
+    "new_wr_roll": -0.7821635403946664,
+    "pos_err_mm": 3.480681979231494,
+    "axis_err_deg": 0.114503208382934,
+    "ik_ok": true
+   },
+   {
+    "i": 93,
+    "u": 0.22999999999999998,
+    "old_wr_roll": -0.7733148857152706,
+    "new_wr_roll": -0.7991157172671532,
+    "pos_err_mm": 3.477064513675316,
+    "axis_err_deg": 0.13266587460562804,
+    "ik_ok": true
+   }
+  ]
+ }
+}

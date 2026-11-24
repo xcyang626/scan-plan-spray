@@ -1,0 +1,36 @@
+{
+  "task_id": "SuperMimic-Spray-T3",
+  "num_envs": 512,
+  "max_iterations": 30000,
+  "motion_file": "motion_lib/pilot/plan_0p7x1p0_35cm.npz",
+  "runner": {
+    "representation": "gencoord",
+    "actor_obs": "proprio",
+    "history_length": 10,
+    "sampling_mode": "return",
+    "dynamics_hidden_dims": [1024, 1024, 1024],
+    "actor_hidden_dims": [1024, 512, 256, 128],
+    "critic_hidden_dims": [256, 128],
+    "buffer_size": 1000,
+    "replay_ratio": 16,
+    "wm": {
+      "lr": 0.0002,
+      "num_batches": 10,
+      "batch_size": 1024,
+      "horizon": 8
+    },
+    "policy": {
+      "lr": 0.0002,
+      "batch_size": 1024,
+      "horizon": 32,
+      "gamma": 0.99,
+      "lam": 0.95
+    }
+  },
+  "notes": [
+    "论文是 1xH100 80GB / 4096 envs / batch 4096；本机 16GB 按 1/4 缩。",
+    "论文的 action noise 0.12 是可选模型拟合噪声；官方 released runner 没有暴露该字段，本包不伪造。",
+    "先 512 envs + 30k iterations 跑 pilot，再按显存加到 1024。",
+    "motion_file 可用逗号分隔多个 npz；用 vendored mjlab_research 的 MotionLoader 列表支持。"
+  ]
+}

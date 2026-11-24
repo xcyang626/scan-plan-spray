@@ -40,12 +40,15 @@
     <mesh name="elbow_yaw_r_link" content_type="model/stl" file="elbow_yaw_r_link.STL"/>
     <mesh name="wrist_pitch_r_link" content_type="model/stl" file="wrist_pitch_r_link.STL"/>
     <mesh name="wrist_roll_r_link" content_type="model/stl" file="wrist_roll_r_link.STL"/>
-    <mesh name="right_tcp_link" content_type="model/stl" file="right_tcp_link.STL"/>
   </asset>
 
   <worldbody>
     <light pos="0 -1.6 3" dir="0.2 0.6 -1" diffuse="1 1 1" specular="0.3 0.3 0.3" castshadow="true"/>
     <geom name="floor" type="plane" size="0 0 0.05" rgba="0.35 0.40 0.48 1"/>
+    <!-- 喷涂墙面(仅为回放可视化: contype/conaffinity=0 不参与碰撞, 半透明不挡视线;
+         规划站位 d_robot=0.90m, 墙面覆盖高度 0~1.70m, 横向 ±0.55m) -->
+    <geom name="spray_wall" type="box" pos="0.90 0 0.85" size="0.006 0.55 0.85"
+          rgba="0.22 0.48 0.92 0.30" contype="0" conaffinity="0"/>
     <body name="robot_root" pos="0 0 0">
       <joint type="free" name="root_free"/>
 
@@ -201,7 +204,14 @@
                         <inertial pos="0.00614842 0.0113143 -0.075556" quat="0.623428 0.14466 -0.0102604 0.768314" mass="0.546466" diaginertia="0.00139308 0.00125427 0.00045298"/>
                         <joint name="wrist_roll_r_joint" pos="0 0 0" axis="1 0 0" range="-1.32645 1.32645" actuatorfrcrange="-40 40"/>
                         <geom type="mesh" rgba="0.752941 0.752941 0.752941 1" mesh="wrist_roll_r_link"/>
-                        <geom pos="0 0 -0.044" quat="1 0 0 0" type="mesh" rgba="0.752941 0.752941 0.752941 1" mesh="right_tcp_link"/>
+                        <body name="right_nozzle_link" pos="0 0.10 0">
+                          <!-- 喷嘴: 刚性固定在腕部 +y 10cm; 原点=喷嘴点, -z=喷雾轴 -->
+                          <site name="nozzle_site" pos="0 0 0" size="0.01" rgba="1.0 0.35 0.05 1"/>
+                          <!-- 10cm 挂杆(腕->喷嘴, 局部 +y): 细灰柱; 喷嘴体沿局部 z(喷雾轴)横置, 不是竖直柱 -->
+                          <geom type="cylinder" pos="0 -0.05 0" euler="1.5707963 0 0" size="0.006 0.05" rgba="0.55 0.60 0.66 1" contype="0" conaffinity="0"/>
+                          <geom type="cylinder" pos="0 0 0.03" size="0.014 0.03" rgba="0.10 0.55 0.95 1" contype="0" conaffinity="0"/>
+                          <geom type="sphere" pos="0 0 0" size="0.008" rgba="1.0 0.35 0.05 1" contype="0" conaffinity="0"/>
+                        </body>
                       </body>
                     </body>
                   </body>

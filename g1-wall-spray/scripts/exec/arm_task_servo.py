@@ -156,16 +156,25 @@ class ArmTaskServo:
         return np.clip(q10_motion + self.dq + self.dq_slow, JLO, JHI)
 
 
-def precompute_motion_targets(motion_qpos, wall_x=0.74, d_wrist=0.40):
+def precompute_motion_targets(motion_qpos, wall_x=0.74, d_wrist=0.40, base_y=0.0):
     """预算动作每帧的 规划世界系 (腕心p*, 枪轴a*, 落点高度h*).
-    规划假设底座 xy=0, 竖直, pz=motion[root_z] —— 与 03/05 同口径.
-    返回 (P*, A*, H*) 三个 (N,3)/(N,3)/(N,) 数组; H* 供执行后落点误差统计."""
+
+    规划假设底座 x=0、竖直、pz=motion[root_z]; y 取调用方给的 base_y。
+    base_y 恒为 0 是"底座在原点"口径: 实机 daemon 的 p_w 由关节反馈反算(底座
+    相对系), 目标必须同口径, 所以 daemon 侧保持 base_y=0。
+    仿真 runner 的 p_w 含底座实际位置(绝对系), 多工位接力左移后底座 y 累加到
+    1m+, 目标若仍钉在原点, 伺服会把枪往回拉 —— 横向落点误差随累计左移量单调
+    增大(2026-10-21 实测: 站1 +0.005m -> 站4 -0.270m, p95 0.8~1.2m)。
+    runner 传的是**相对首站的站位差**(u_robot_k - u_robot_1): 与底座同基准,
+    左移自然抵消。
+    返回 (P*, A*, H*) 三个 (N,3)/(N,3)/(N,) 数组; H* 供执行后落点误差统计.
+    """
     N = motion_qpos.shape[0]
     P = np.empty((N, 3)); A = np.empty((N, 3)); H = np.empty(N)
     for i in range(N):
         q10 = np.concatenate([motion_qpos[i, 19:22], motion_qpos[i, 29:36]])
         p_rel, a_rel, _, _ = fk_jac1(q10)
-        P[i] = p_rel + np.array([0.0, 0.0, motion_qpos[i, 2]])
+        P[i] = p_rel + np.array([0.0, float(base_y), motion_qpos[i, 2]])
         A[i] = a_rel
         if a_rel[0] > 0.3:
             H[i] = P[i, 2] + (wall_x - P[i, 0]) * a_rel[2] / a_rel[0]

@@ -1,0 +1,32 @@
+{
+ "plan": "<your-trajectory-plan-dir>",
+ "duration_s": 24.986,
+ "time_base": "trajectory.npz:t_wp",
+ "off_lead_s": 0.0,
+ "on_lag_s": 0.15,
+ "n_rows": 1,
+ "rows": [
+  {
+   "row": 1,
+   "t_on": 0.945,
+   "t_off": 19.445,
+   "duration": 18.5
+  }
+ ],
+ "intervals": [
+  [
+   0.945,
+   19.445
+  ]
+ ],
+ "events": [
+  {
+   "t": 0.945,
+   "state": 1
+  },
+  {
+   "t": 19.445,
+   "state": 0
+  }
+ ]
+}

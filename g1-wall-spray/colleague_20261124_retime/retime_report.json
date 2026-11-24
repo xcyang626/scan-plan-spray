@@ -1,0 +1,202 @@
+{
+  "source": "/home/yang/文档/xwechat_files/wxid_17b0g8k9vrk922_b4da/msg/file/2026-11/trajectory.hdf5",
+  "output_dir": "/home/yang/桌面/scan-plan-spray/g1-wall-spray/colleague_20261124_retime",
+  "model": {
+    "name": "Gaussian coating deposition",
+    "d95_m": 0.15,
+    "d0_m": 0.7,
+    "sigma_over_standoff": 0.05466472303206998,
+    "note": "95% mass diameter 0.15 m at 0.70 m; sigma linear with standoff; elliptic cos(theta) projection; total mass conserved"
+  },
+  "timing": {
+    "spray_s": 99.99915418981882,
+    "total_s": 170.0,
+    "bins": 1000,
+    "bin_s": 0.1,
+    "k_min": 0.13949009997241663,
+    "k_max": 2.7937064169938464,
+    "speed_note": "per-line flatness back-solve: 8 row lines targeted, 0.1 s bins, Gaussian sigma 0.15 s, total 100 s; joint velocity/accel recomputed (accel exceeds the old 1.0/4.0 planning caps)"
+  },
+  "joint_speed_max": {
+    "waist_yaw_joint": 0.53209,
+    "shoulder_pitch_r_joint": 0.76867,
+    "shoulder_roll_r_joint": 0.49071,
+    "shoulder_yaw_r_joint": 0.18809,
+    "elbow_pitch_r_joint": 0.64839,
+    "elbow_yaw_r_joint": 0.16897,
+    "wrist_pitch_r_joint": 0.36764,
+    "wrist_roll_r_joint": 0.35107
+  },
+  "joint_speed_limit_ratio": 2.1962021798112654,
+  "joint_accel_max": {
+    "waist_yaw_joint": 9.5197,
+    "shoulder_pitch_r_joint": 15.4378,
+    "shoulder_roll_r_joint": 14.0106,
+    "shoulder_yaw_r_joint": 4.7701,
+    "elbow_pitch_r_joint": 15.8042,
+    "elbow_yaw_r_joint": 3.8375,
+    "wrist_pitch_r_joint": 7.0867,
+    "wrist_roll_r_joint": 8.6642
+  },
+  "joint_accel_limit_ratio": 15.866105629320595,
+  "leg_speed_max": 0.5053667724230326,
+  "leg_accel_max": 12.335195019996803,
+  "pelvis_target_rate_max": 0.13188782068747074,
+  "pelvis_height_spray_range": [
+    0.6949999998922827,
+    0.8480000000757419
+  ],
+  "deposition": {
+    "declared_d95_0.15": {
+      "before": {
+        "min": -0.6774345614200149,
+        "max": 2.3004872769964746,
+        "cv": 0.4207909656873463,
+        "p01": -0.610200995252831,
+        "p99": 1.2967457643084972,
+        "inside": 0.7421270889298769
+      },
+      "after": {
+        "min": -0.5444326045653318,
+        "max": 0.5954260615155207,
+        "cv": 0.26101332506397407,
+        "p01": -0.43750729200401417,
+        "p99": 0.4502088304561799,
+        "inside": 0.7349203701334435
+      },
+      "before_interior": {
+        "min": -0.66593028233574,
+        "max": 1.7336518543690809,
+        "cv": 0.41358030988782385,
+        "p01": -0.6017887186793334,
+        "p99": 1.3088604123240772,
+        "inside": 0.7421270889298769
+      },
+      "after_interior": {
+        "min": -0.48458330398251503,
+        "max": 0.464865219981212,
+        "cv": 0.25400346104435034,
+        "p01": -0.4152476856413598,
+        "p99": 0.3968069377771779,
+        "inside": 0.7349203701334435
+      }
+    },
+    "colleague_implied": {
+      "before": {
+        "min": -0.8752736400576461,
+        "max": 4.05414467575648,
+        "cv": 0.6764885925003713,
+        "p01": -0.8321419329882674,
+        "p99": 2.137623544550682,
+        "inside": 0.7417833079592285
+      },
+      "after": {
+        "min": -0.8192445542350418,
+        "max": 1.4408026340794051,
+        "cv": 0.5365135693973927,
+        "p01": -0.7655154031974405,
+        "p99": 0.9566389453045796,
+        "inside": 0.731000265957827
+      },
+      "before_interior": {
+        "min": -0.8665053434387191,
+        "max": 3.2444681930647805,
+        "cv": 0.6856909094316741,
+        "p01": -0.8238874036090628,
+        "p99": 2.2455780571976995,
+        "inside": 0.7417833079592285
+      },
+      "after_interior": {
+        "min": -0.804859065614662,
+        "max": 1.0119005433096069,
+        "cv": 0.546779273096073,
+        "p01": -0.7495195308733569,
+        "p99": 0.925124582681522,
+        "inside": 0.731000265957827
+      }
+    }
+  },
+  "line_uniformity": {
+    "target": "each of the 8 row centerlines flat and all row means equal, |dev| <= 10%",
+    "rows": [
+      {
+        "z": 1.65,
+        "full_max_dev": 0.09,
+        "mid4cm_max_dev": 0.076,
+        "mean": 131.677
+      },
+      {
+        "z": 1.5,
+        "full_max_dev": 0.063,
+        "mid4cm_max_dev": 0.049,
+        "mean": 125.732
+      },
+      {
+        "z": 1.35,
+        "full_max_dev": 0.078,
+        "mid4cm_max_dev": 0.027,
+        "mean": 123.788
+      },
+      {
+        "z": 1.2,
+        "full_max_dev": 0.074,
+        "mid4cm_max_dev": 0.034,
+        "mean": 122.316
+      },
+      {
+        "z": 1.05,
+        "full_max_dev": 0.068,
+        "mid4cm_max_dev": 0.029,
+        "mean": 121.911
+      },
+      {
+        "z": 0.9,
+        "full_max_dev": 0.072,
+        "mid4cm_max_dev": 0.024,
+        "mean": 123.01
+      },
+      {
+        "z": 0.75,
+        "full_max_dev": 0.054,
+        "mid4cm_max_dev": 0.048,
+        "mean": 124.758
+      },
+      {
+        "z": 0.6,
+        "full_max_dev": 0.094,
+        "mid4cm_max_dev": 0.095,
+        "mean": 130.684
+      }
+    ],
+    "worst_full": 0.0944,
+    "worst_mid4cm": 0.0953,
+    "row_mean_cv": 0.0279,
+    "note": "per-line flatness; the gaps between the 0.15 m rows (stripes) are not addressed"
+  },
+  "validation": {
+    "path_deviation_mm": {
+      "max": 0.089,
+      "mean": 0.021,
+      "reverse_max": 0.356,
+      "note": "retimed vs source wall points"
+    },
+    "first_frame_q_max_diff_rad": 3.85e-09,
+    "last_frame_q_max_diff_rad": 3.85e-09,
+    "spray_on_100hz_samples": 10001,
+    "spray_on_contiguous": true,
+    "spray_window_s": [
+      35.0,
+      135.0
+    ]
+  },
+  "conclusion": {
+    "per_line": "all 8 lines within +/-9.4% (full line), mid-4cm within +/-9.5%; row mean CV 2.8%",
+    "overall": "2D CV 0.261 (declared model) / 0.537 (colleague model); max +59.5% / -54.4% inside the rectangle",
+    "joint_speed": "max 0.769 rad/s (shoulder pitch); within the T3 deploy 0.9 rad/s, 2.2x the colleague 0.35 planning limit",
+    "joint_accel": "max 15.8 rad/s^2 (elbow pitch), waists 9.5, shoulder pitch 15.4, roll 14.0; 4x the T3 deploy 4.0 cap and 16x the colleague 1.0 planning limit — this is the binding constraint",
+    "legs": "leg accel max 12.3 rad/s^2 (original 1.79); pelvis target rate 0.132 m/s",
+    "tradeoff": "at the deploy 4.0 rad/s^2 cap the best full-line error is ~32% (mid-4cm ~18%, sigma 0.6 s); meeting +/-10% needs ~16 rad/s^2 or a path with smaller joint-rate peaks (posture transitions)",
+    "stripes": "between-row gaps still striped because pitch 0.15 m = D95; per-line flatness != whole-panel uniform",
+    "path": "no geometric path change; wall point deviation max 0.089 mm; first/last q identical"
+  }
+}

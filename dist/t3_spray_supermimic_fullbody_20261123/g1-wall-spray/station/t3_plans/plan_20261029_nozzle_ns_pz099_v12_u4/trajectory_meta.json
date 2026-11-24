@@ -1,0 +1,261 @@
+{
+ "arm": "right",
+ "waist_yaw_range_deg": 90.0,
+ "d_robot_nominal": 0.7,
+ "d_wrist": 0.4,
+ "gun_len": 0.1,
+ "u_robot": 0.5349999999999999,
+ "pitch": 0.1,
+ "point_spacing": 0.02,
+ "stroke_u": [
+  0.005,
+  0.905
+ ],
+ "uniform_stroke_u": [
+  0.105,
+  0.805
+ ],
+ "crouch_stroke_u": null,
+ "row_heights": [
+  0.95,
+  1.05,
+  1.15,
+  1.25,
+  1.35,
+  1.45,
+  1.55,
+  1.65
+ ],
+ "row_params": [
+  {
+   "h": 0.9500000000000001,
+   "z_w": 0.9500000000000001,
+   "angle_deg": 90,
+   "dir": 1,
+   "zone": "stand",
+   "u_lo": 0.105,
+   "u_hi": 0.805
+  },
+  {
+   "h": 1.05,
+   "z_w": 1.05,
+   "angle_deg": 90,
+   "dir": 1,
+   "zone": "stand",
+   "u_lo": 0.105,
+   "u_hi": 0.805
+  },
+  {
+   "h": 1.1500000000000001,
+   "z_w": 1.1500000000000001,
+   "angle_deg": 90,
+   "dir": 1,
+   "zone": "stand",
+   "u_lo": 0.105,
+   "u_hi": 0.805
+  },
+  {
+   "h": 1.2500000000000002,
+   "z_w": 1.2500000000000002,
+   "angle_deg": 90,
+   "dir": 1,
+   "zone": "stand",
+   "u_lo": 0.105,
+   "u_hi": 0.805
+  },
+  {
+   "h": 1.3500000000000003,
+   "z_w": 1.3500000000000003,
+   "angle_deg": 90,
+   "dir": 1,
+   "zone": "stand",
+   "u_lo": 0.105,
+   "u_hi": 0.805
+  },
+  {
+   "h": 1.4500000000000004,
+   "z_w": 1.4500000000000004,
+   "angle_deg": 90,
+   "dir": 1,
+   "zone": "stand",
+   "u_lo": 0.105,
+   "u_hi": 0.805
+  },
+  {
+   "h": 1.5500000000000005,
+   "z_w": 1.5500000000000005,
+   "angle_deg": 90,
+   "dir": 1,
+   "zone": "stand",
+   "u_lo": 0.105,
+   "u_hi": 0.805
+  },
+  {
+   "h": 1.6500000000000006,
+   "z_w": 1.6500000000000006,
+   "angle_deg": 90,
+   "dir": 1,
+   "zone": "stand",
+   "u_lo": 0.105,
+   "u_hi": 0.805
+  }
+ ],
+ "posture": "stand",
+ "stroke_dir": "horizontal",
+ "t3_angled": true,
+ "joint_safe_rad": 0.099483767,
+ "spray_angles_deg": [
+  90
+ ],
+ "gun_yaw_deg": 10.0,
+ "per_point_angle": {
+  "spray_angle": "spray_angle",
+  "pitch": "pitch_deg",
+  "yaw": "yaw_deg",
+  "dir": "dir",
+  "in_npz": "trajectory.npz"
+ },
+ "h_min_row": 0.9500000000000001,
+ "h_top": 1.6500000000000006,
+ "z_bot": 0.8099999999999998,
+ "h_min_sprayed": 0.9500000000000001,
+ "Y_LO": -0.6699999999999999,
+ "Y_HI": 0.51,
+ "tilt_max_deg": 30.0,
+ "tilt_max_actual": 0.0,
+ "row_angle_hist": {
+  "90°": 8
+ },
+ "angle_rule_deg": [
+  60.0,
+  90.0
+ ],
+ "angle_achieved_deg": [
+  89.49713909143293,
+  89.99999154807212
+ ],
+ "angle_rule_ok": true,
+ "stroke_geom_ok": true,
+ "n_perp_cmd": 288,
+ "z_min_robot_traj": 1.05,
+ "z_max_robot_traj": 1.7500000000000007,
+ "obstacles": [
+  {
+   "name": "window",
+   "u": [
+    -0.028290039062499998,
+    0.6339082031250001
+   ],
+   "h": [
+    0.4489375,
+    1.5389921875
+   ]
+  }
+ ],
+ "ik_strict": 1317,
+ "ik_loose": 0,
+ "ik_fail": 0,
+ "n_points": 1317,
+ "stroke_ik_fail": 0,
+ "band_width": 0.7,
+ "q_contig_max": 0.23025267451019604,
+ "joint_margin_min": 0.0,
+ "joint_margin_p05": 0.0,
+ "joint_limit_points": 314,
+ "q_jumps_gt06": 0,
+ "jump_rows": [],
+ "checks": {
+  "wrist_z_ptp_max": 0.0,
+  "wrist_z_std_max": 4.440892098500626e-16,
+  "row_angle_var_max": 0.03191433487823535,
+  "cmd_lateral_max": 0.0,
+  "fk_lateral_max": 0.004298145425132682,
+  "wrist_horiz_ok": true
+ },
+ "rectify": {
+  "before_max": 1.6699933498264485,
+  "after_max": 0.23025267451019604,
+  "before_jumps_gt06": 1,
+  "after_jumps_gt06": 0,
+  "n_seq_replaced": 0,
+  "n_interp_fixed": 0,
+  "n_angle_sel_replaced": 0,
+  "n_angle_revert": 0
+ },
+ "n_green": 153,
+ "n_red": 135,
+ "n_yellow": 42,
+ "stations": {
+  "base": {
+   "x": 0.0,
+   "y": 0.5349999999999999
+  },
+  "stand_pelvis": [
+   0.99,
+   0.99
+  ]
+ },
+ "notes": {
+  "保证区": "站姿单一模式(骨盆0.96~0.99m), 腰roll/pitch±5°与步骤2一致; 站位0.66~0.74m三腕平面(0.26/0.30/0.34)保证区(perp/tiltd/tiltu)求交",
+  "等宽之字形": "等宽+离散行角+腕心水平线联合求解: 行角θ∈{90}° + 偏航 +10.0°(绕墙面法向)(行常数,取最大档), 腕心每行走严格水平线 z_w=h+dir*0.40*tan(90°-θ)*cos(偏航) (dir=+1枪下倾/tiltd, dir=-1枪上倾/tiltu, θ=90垂直/perp), y_r=u-u_robot-D_WRIST*tan(90°-θ)*sin(偏航) (偏航腕心横移) 腕/墙同宽同步扫描, 指向=俯仰+偏航(+10.0°); 统一宽度W从0.82递减0.01(中心u_c=0.455, clip[0.005,0.905], 两端各内收0.04m), 首个使每行存在可行(θ,dir)的W=0.74m -> 统一区间[0.105,0.805]m; 行方向交替, 行端竖直U型连接",
+  "喷涂质量": "天工3 斜喷: 行角 θ 为枪轴与墙面夹角, 偏航 ψ 绕墙面法向; 连接段角度线性插值; 关节解FK实测夹角[89.5,90.0]°(全部>=60°); 自检: 行内腕心z标准差max=4.4e-16(=0), 行实测夹角方差max=3.19e-02deg²(≈0), 指向横向分量max=0.0000(偏航构造值); IK严格档330/边缘档0/失败0",
+  "安全": "机器人轨迹最低点>=0.15m"
+ },
+ "method": "nozzle_nullspace_projection",
+ "nozzle_tracked": true,
+ "nozzle_offset_wrist_m": [
+  0.0,
+  0.1,
+  0.0
+ ],
+ "nozzle_axis_wrist": [
+  0.0,
+  0.0,
+  -1.0
+ ],
+ "nozzle_pos_err_mm": {
+  "max": 1.4999954419692734,
+  "mean": 0.9823590963962292
+ },
+ "nozzle_axis_err_deg": {
+  "max": 0.17188723425212898,
+  "mean": 0.038703985983692325
+ },
+ "hand_down_err": {
+  "max": 1.9933771341255597,
+  "mean": 0.9344729608603061
+ },
+ "q_adj_max_rad": 0.13773399342175996,
+ "nullspace_weights": {
+  "stage1_primary": "dls_no_secondary",
+  "refine_hand_roll": 0.05,
+  "refine_posture": 0.2,
+  "refine_smooth": 0.2,
+  "refine_pos_guard_mm": 1.5,
+  "refine_axis_guard_deg": 0.172
+ },
+ "branch_selection": "source_anchored",
+ "full_pose_seed": true,
+ "fix_q9_deg": null,
+ "upsample": 4,
+ "nominal_point_spacing_m": 0.005,
+ "pelvis_z_fixed": 0.99,
+ "hand_roll_note": "喷嘴 10cm 横向偏置使 roll 与喷嘴位置强耦合; 硬锁 roll 朝下的 6D 腕姿态在部分行不可行, 故 roll 只做带主任务误差门的零空间软任务",
+ "limits": {
+  "safe": true,
+  "waist_rp_deg": 5.0
+ },
+ "timing_law": {
+  "v_horizontal_mps": 0.035,
+  "v_vertical_mps": 0.12,
+  "tau_transition_s": 0.08,
+  "t_min_corner_s": 0.02,
+  "duration_s": 166.85373338575366,
+  "horizontal_time_s": 160.55999999999761,
+  "vertical_time_s": 6.293733385756031,
+  "horizontal_segments": 1148,
+  "vertical_segments": 168,
+  "speed_min_mps": 0.0,
+  "speed_max_mps": 0.11999745599434386
+ }
+}

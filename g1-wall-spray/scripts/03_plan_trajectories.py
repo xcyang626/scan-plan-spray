@@ -49,6 +49,23 @@ Z_MIN_ROBOT = 0.15        # 机器人轨迹最低安全高度
 GUN_LEN = 0.12            # 喷枪长度(腕心->喷嘴)
 ARM = "right"; YAW = 60
 
+# 喷涂带宽度下限 (2026-10-21 用户定稿: 规划工位和需要喷涂的区域, 宽度最低 0.2m)
+# 等宽求解的收窄循环以前能一路收到 W=0.05, 内窗 (uhi-ulo) 会收成负数(带倒挂,
+# 2026-10-20 实测出图 "统一u区间[0.36,0.35]" 宽 0.01m) —— 这种带喷不出东西,
+# 也不能拿去规划工位。收到下限就明确报错, 不再退化成窄带。
+MIN_BAND_W = 0.20
+
+# 等宽求解的横向平移候选(见 solve_band): 逐行可及区常不以请求带中心对称,
+# 居中等宽解不出来时整带平移再判行. 2cm 步长到 ±16cm, 覆盖天工3/G1 的不对称度.
+_W_SHIFTS = (0.0, -0.02, 0.02, -0.04, 0.04, -0.06, 0.06, -0.08, 0.08,
+             -0.10, 0.10, -0.12, 0.12, -0.14, 0.14, -0.16, 0.16)
+_W_SHIFT_MAX = 0.62       # 只在带宽 <= 0.62m 时做平移搜索(宽墙阶段无可平移余量)
+
+# V5 逐站贴合(2026-10-21): 等宽带左缘钉在请求带左端, 宽度收窄只从右侧收 ——
+# 多工位逐站规划用(工作站每站以"当前边界-0.035"为请求带左端), 保证本站实喷带
+# 左缘严格贴住上一站的右缘(无缝链式推进)。缺省对称收缩(单/双工位/整墙探测)。
+_ANCHOR_LEFT = os.environ.get("G1W_BAND_ANCHOR", "") == "left"
+
 # ---- 工作站配置注入 (10_station_app.py / 11_cloud_scan.py 产出; 缺省=舱室默认) ----
 # G1W_CFG json 可覆盖: d_robot, wall_x, floor_z, u0, stroke_u, h_top, pitch, posture
 _cfgp = os.environ.get("G1W_CFG", "")
@@ -99,13 +116,17 @@ COL_PITCH_MAX = 0.15        # 列距上限(喷幅横向覆盖)
 # 腕平面 x 越界检查(启动时): 02 工作区网格只覆盖三腕平面(0.30/0.34/0.38)保证带,
 # x=D_ROBOT-D_WRIST 超出 [0.30,0.38]±0.03 时网格可能不覆盖该平面, 打警告(不退出)
 _ROBOT_ID = os.environ.get("G1W_ROBOT", "g1")
+_ROBOT_LABEL = "天工3" if _ROBOT_ID == "tiangong3" else "G1"
 if _ROBOT_ID == "tiangong3":
     D_WRIST = 0.40                      # 腕心离墙(喷涂质量约束, 与 02b 同口径)
     _PLANE_BAND = (0.46, 0.54)          # 天工工作区三腕平面保证带(02b)
 else:
     _PLANE_BAND = (0.30, 0.38)
 _wx_chk = D_ROBOT - D_WRIST
-if not (_PLANE_BAND[0] - 0.03 <= _wx_chk <= _PLANE_BAND[1] + 0.03):
+# 天工3 的腕平面随站位变化(0.65~0.94m), 02 工作区按 G1W_D_ROBOT 生成对应三平面,
+# 这里不再用固定带告警(旧固定 (0.46,0.54) 只在 d=0.90 时成立)。G1 保持原检查。
+if _ROBOT_ID != "tiangong3" and not (
+        _PLANE_BAND[0] - 0.03 <= _wx_chk <= _PLANE_BAND[1] + 0.03):
     print(f"[警告] 腕平面 x=D_ROBOT-D_WRIST={_wx_chk:.3f}m 超出保证带 "
           f"{_PLANE_BAND}±0.03 (d_robot={D_ROBOT}); 工作区网格可能不覆盖该平面, 可行区判定或失真")
 
@@ -135,12 +156,96 @@ if _ROBOT_ID == "tiangong3":             # 天工3: URDF 程序化提取链(逻�
     # t3 双姿态(0-2m KPI): 站姿带 0.75 起(实测 h0.75 站带可行), 以下归深蹲带
     if POSTURE == "dual" and CROUCH_TOP is None:
         CROUCH_TOP = 0.80   # 扫描定优(2026-10-14): 站带底缘0.75行是等宽瓶颈, 归蹲后 W 0.39->0.55
-JLO = np.array([j[3] for j in CHAIN]); JHI = np.array([j[4] for j in CHAIN])
+JLO = np.array([j[3] for j in CHAIN]); JHI = np.array([j[4] for j in CHAIN])# 喷雾轴(2026-10-29): G1 的喷枪沿末端 x 轴; 天工3 的喷雾轴在 wrist_roll 的
+# **-z** 方向. 右手摆设手已删除, 改为 right_nozzle_joint "0 0.10 0" 的 10cm
+# 固定喷嘴; 喷嘴点 = 腕系 +y 10cm, 喷雾轴 = 腕 -z. 本脚本仍规划**腕心**;
+# 喷嘴点目标与零空间基线见 24_nozzle_nullspace.py
+# (J_n = J_w - skew(R_w o_n) Jω, o_n=(0,0.10,0)).
+_TOOL_COL = 2 if _ROBOT_ID == "tiangong3" else 0
+_TOOL_SIGN = -1.0 if _ROBOT_ID == "tiangong3" else 1.0
+# 纯垂直(用户 2026-10-22 定稿): 天工3 缺省仍只允许枪轴沿墙法向。
+# 2026-10-26 斜喷扩展(用户: 站立喷涂 60/70/80° + 俯仰/偏航 10°):
+#   G1W_T3_ANGLED=1 打开天工3 斜喷, 行角取 G1W_SPRAY_ANGLES(默认 60,70,80),
+#   G1W_GUN_YAW 为绕墙面法向的偏航角(默认 10°); 该偏航绕 z 轴旋转,
+#   不改变"枪轴与墙面夹角=行角"的口径, 只把腕心横移 D_WRIST*tan(yaw).
+#   不设该环境变量时, 天工3 行为与纯垂直版本完全一致。
+_T3_ANGLED = (_ROBOT_ID == "tiangong3"
+              and os.environ.get("G1W_T3_ANGLED", "0").strip().lower()
+              not in ("", "0", "false", "no", "off"))
+_T3_SPRAY_ANGLES = (90, 80, 70, 60)
+_T3_GUN_YAW = 0.0
+_ANGLE_MARGIN = 0.0
+if _T3_ANGLED:
+    _raw_ang = os.environ.get("G1W_SPRAY_ANGLES", "90,80,70,60")
+    try:
+        _T3_SPRAY_ANGLES = tuple(sorted({int(float(v)) for v in _raw_ang.split(",")
+                                         if v.strip()}, reverse=True))
+    except ValueError:
+        raise SystemExit(f"[配置] G1W_SPRAY_ANGLES 解析失败: {_raw_ang!r} (示例 60,70,80)")
+    _bad_ang = [a for a in _T3_SPRAY_ANGLES if a not in (60, 70, 80, 90)]
+    if _bad_ang:
+        raise SystemExit(f"[配置] 天工3 斜喷行角只支持 60/70/80/90, 收到 {_bad_ang}")
+    _T3_GUN_YAW = float(os.environ.get("G1W_GUN_YAW", "10") or 0.0)
+    # 90° 优先, 只有关节裕量不足(手部姿态别扭/接近奇异/需大幅换支)才降到 80/70/60
+    _ANGLE_MARGIN = float(os.environ.get("G1W_ANGLE_MARGIN", "0.03") or 0.0)
+    # 90° 的"偏好加成"(rad): 90° 裕量比斜角差得不多时仍用 90°; 差超过这个量
+    # 才让 80/70/60 接管(用户 2026-10-26: 90 最佳, 手部姿态别扭/近奇异才降角).
+    _ANGLE_BIAS = float(os.environ.get("G1W_ANGLE_BIAS", "0.03") or 0.0)
+    if abs(_T3_GUN_YAW) > 30.0:
+        raise SystemExit(f"[配置] G1W_GUN_YAW={_T3_GUN_YAW}° 超出 ±30°(腕心横移过大)")
+    TILT_MAX = 30.0        # 斜喷恢复 {60,70,80,90} 的 30° 倾角上限
+if _ROBOT_ID == "tiangong3" and not _T3_ANGLED:
+    TILT_MAX = 0.0
+_PER_CHECK_DEG = 2.0       # 纯垂直方案 FK 实测允许的最大偏离(度)
 # V3 稳定性(2026-10-12 实测教训): 腰yaw URDF 全限位 ±150° 会让 IK 冗余解持续拧腰
 # (实测爬到 +150°, 躯干拧转把底座拖转 +130°, 落点/覆盖全毁). 工作区网格本按
 # ±30/60° 腰yaw档建立, 冗余该由手臂消化 —— 腰yaw硬限 ±35°(档位+裕量).
 _WYAW_MAX = np.deg2rad(float(os.environ.get("G1W_WAIST_YAW_MAX", "45")))
 JLO[0] = -_WYAW_MAX; JHI[0] = _WYAW_MAX
+if _ROBOT_ID == "tiangong3":
+    # 工作区网格档位: 腰 yaw >65° 用 y90 网格(同事 0.8m 覆盖用到了 ~84° yaw),
+    # 否则用 y60。02_tiangong_workspace 生成 y30/y60/y90 三档。
+    YAW = 90 if _WYAW_MAX > np.deg2rad(65) else 60
+
+# 关节安全裕量(2026-10-26 用户): 机器人文档限位未重新标定, 不要让轨迹贴着
+# 限位走. 斜喷模式默认从每个关节的两端各收 0.10 rad(≈5.7°); 窄关节按行程
+# 的 35% 封顶, 避免把可用行程收没. 关节解仍限制在收窄后的 JLO/JHI 内,
+# 21/05 导出端用原始 URDF 限位校验(安全解必然通过).
+_JOINT_SAFE = float(os.environ.get(
+    "G1W_JOINT_SAFE", "0.10" if _T3_ANGLED else "0") or 0.0)
+if _JOINT_SAFE > 0:
+    _safe = np.minimum(_JOINT_SAFE, 0.35 * (JHI - JLO))
+    if _T3_ANGLED:
+        # 腰 roll/pitch 是用户人为收紧的"人类自然姿态"限位(如 ±8°). 这个限位
+        # 本身已远离文档 ±25°, 不能再叠 8° 安全裕量(会收成 0°); 其他关节仍叠加.
+        for _j in (1, 2):
+            if 0.5 * (float(JHI[_j]) - float(JLO[_j])) <= np.deg2rad(10.0) + 1e-9:
+                _safe[_j] = 0.0
+    JLO = JLO + _safe
+    JHI = JHI - _safe
+    print(f"[关节安全裕量] 收窄 {np.degrees(_safe).min():.1f}~"
+          f"{np.degrees(_safe).max():.1f}° (标称 {np.degrees(_JOINT_SAFE):.1f}°): "
+          f"规划轨迹不贴文档限位")
+
+# 关节限位裕量(rad): 锚点候选优先选离限位更远的解, 避免整条轨迹骑在限位上
+# (2026-10-22 实机 249 点里 202 点至少一个关节距限位<0.01, 造成大幅拧转/跟踪中止)。
+_MARGIN_MIN = float(os.environ.get("G1W_JOINT_MARGIN", "0") or 0)
+if _T3_ANGLED and _MARGIN_MIN <= 0:
+    # 与点级门的角度降级判据同源: 优先选离限位远的解, 避免 90° 硬解造成
+    # "手部姿态别扭/换支大幅动"; 显式 G1W_JOINT_MARGIN 可覆盖。
+    _MARGIN_MIN = _ANGLE_MARGIN
+# 首锚点种子(腰3+右臂7, 逗号分隔): 由 20 控制台填入机器人最近一次采集的
+# 初始姿态; 让 IK 优先选"从起始姿态出发最近的分支", 而不是 MC 随机分支。
+_SEED_Q = None
+_sq_env = os.environ.get("G1W_SEED_Q", "").strip()
+if _sq_env:
+    try:
+        _v = np.array([float(x) for x in _sq_env.replace(';', ',').split(',')
+                       if x.strip() != ''], float)
+        if _v.size == 10 and np.isfinite(_v).all():
+            _SEED_Q = np.clip(_v, JLO, JHI)
+    except Exception:
+        _SEED_Q = None
 PELVIS_RANGE = {"stand": (T3.PELVIS_STAND_LO, T3.PELVIS_STAND_TOP)
                 if _ROBOT_ID == "tiangong3"
                 else (0.77, 0.79)}       # 站姿(G1 v5 口径; 天工站姿带由腿几何上限推导
@@ -155,6 +260,18 @@ else:
     PELVIS_RANGE.update({                            # V2 双姿态增补:
         "crouch": (float(os.environ.get("G1W_CROUCH_LO", "0")) or 0.60, 0.70),  # 蹲姿地板=02 同源(实测可稳到0.29)
         "trans": (float(os.environ.get("G1W_CROUCH_LO", "0")) or 0.60, 0.79)})  # 站<->蹲过渡段(骨盆自由穿越)
+# 固定骨盆高(用户 2026-10-28): G1W_PELVIS_FIX=0.99, 全程不再上下浮动
+_PELVIS_FIX = float(os.environ.get("G1W_PELVIS_FIX", "0") or 0.0)
+if _PELVIS_FIX > 0:
+    for _k in list(PELVIS_RANGE):
+        PELVIS_RANGE[_k] = (_PELVIS_FIX, _PELVIS_FIX)
+    print(f"[骨盆] 固定 {_PELVIS_FIX:.3f}m (IK 骨盆自由度锁死)")
+# 固定腕 roll 关节(rad, 用户 2026-10-28): 手部不再绕前臂滚转, 避免喷枪扫偏
+_WRF = os.environ.get("G1W_WRIST_ROLL_FIX", "").strip()
+if _WRF:
+    _wrf = float(_WRF)
+    JLO[9] = _wrf; JHI[9] = _wrf
+    print(f"[手部] 腕 roll 固定 {np.degrees(_wrf):+.1f}° (关节9锁死)")
 _PZ_SEED = float(sum(PELVIS_RANGE["stand"]) / 2)   # 站姿带中点(g1 0.78 / t3 ~0.974): NN种子骨盆初值
 
 
@@ -183,18 +300,29 @@ def rotz(a):
 
 AXF = {'x': rotx, 'y': roty, 'z': rotz}
 
+# 链上每关节的**静态**旋转 R0=rotx(rpy0)@roty(rpy1)@rotz(rpy2) 预计算成一对 3x3.
+# 旧版每次 FK 都把 R0 按 (N,3,3) 重建(np.full + 3 次 rot + 2 次 @), 且用 einsum
+# 做 3x3 乘法 —— 10 关节链每次 FK ~60 次 einsum/数组分配, 是 IK 与 IK 门的热点
+# (2026-10-21 计时: 单站 03 等宽求解 18.2s + 走线 IK 8.7s, 绝大部分耗在链式 FK).
+# 预计算常量 + 用 @ 代替 einsum, 数值等价(同一批乘法, 只换了算子).
+_CHAIN_PRE = []
+for _xyz, _rpy, _ax, _lo, _hi in CHAIN:
+    _R0 = (rotx(np.array([_rpy[0]]))[0] @ roty(np.array([_rpy[1]]))[0]
+           @ rotz(np.array([_rpy[2]]))[0])
+    _CHAIN_PRE.append((np.asarray(_xyz, float), _R0, _ax))
+
 
 def fk_wrist(q, pz):
-    """q:(N,10), pz:(N,) -> 腕心位置(N,3), 枪轴(N,3)  (机器人基座系, x朝墙)"""
+    """q:(N,10), pz:(N,) -> 腕心位置(N,3), 枪轴(N,3)  (机器人基座系, x朝墙)
+    枪轴按机型取: G1=末端+x / 天工3=末端-z(见 _TOOL_COL)."""
     N = q.shape[0]
     R = np.broadcast_to(np.eye(3), (N, 3, 3)).copy()
-    p = np.broadcast_to(np.array([0.0, 0.0, 0.0]), (N, 3)).copy()
+    p = np.zeros((N, 3))
     p[:, 2] = pz
-    for i, (xyz, rpy, ax, lo, hi) in enumerate(CHAIN):
-        p = p + np.einsum('nij,j->ni', R, np.array(xyz))
-        Rr = R @ (rotx(np.full(N, rpy[0])) @ roty(np.full(N, rpy[1])) @ rotz(np.full(N, rpy[2])))
-        R = np.einsum('nij,njk->nik', Rr, AXF[ax](q[:, i]))
-    return p, R[:, :, 0]
+    for i, (xyz, R0, ax) in enumerate(_CHAIN_PRE):
+        p = p + R @ xyz                                  # (N,3,3)@(3,)
+        R = (R @ R0) @ AXF[ax](q[:, i])
+    return p, R[:, :, _TOOL_COL] * _TOOL_SIGN
 
 
 def fk_jac(q, pz):
@@ -203,17 +331,18 @@ def fk_jac(q, pz):
     其中 a_i = 第i关节轴向量(基系), o_i = 第i关节原点."""
     N = q.shape[0]
     R = np.broadcast_to(np.eye(3), (N, 3, 3)).copy()
-    p = np.broadcast_to(np.array([0.0, 0.0, 0.0]), (N, 3)).copy()
+    p = np.zeros((N, 3))
     p[:, 2] = pz
-    e_ax = {'x': [1., 0., 0.], 'y': [0., 1., 0.], 'z': [0., 0., 1.]}
+    e_ax = {'x': np.array([1., 0., 0.]), 'y': np.array([0., 1., 0.]),
+            'z': np.array([0., 0., 1.])}
     orgs = np.empty((N, 10, 3)); axv = np.empty((N, 10, 3))
-    for i, (xyz, rpy, ax, lo, hi) in enumerate(CHAIN):
-        p = p + np.einsum('nij,j->ni', R, np.array(xyz))
-        Rr = R @ (rotx(np.full(N, rpy[0])) @ roty(np.full(N, rpy[1])) @ rotz(np.full(N, rpy[2])))
-        axv[:, i] = np.einsum('nij,j->ni', Rr, np.array(e_ax[ax]))
+    for i, (xyz, R0, ax) in enumerate(_CHAIN_PRE):
+        p = p + R @ xyz
+        Rr = R @ R0
+        axv[:, i] = Rr @ e_ax[ax]
         orgs[:, i] = p
-        R = np.einsum('nij,njk->nik', Rr, AXF[ax](q[:, i]))
-    axis = R[:, :, 0]
+        R = Rr @ AXF[ax](q[:, i])
+    axis = R[:, :, _TOOL_COL] * _TOOL_SIGN
     rel = p[:, None, :] - orgs                       # (N,10,3)
     Jp = np.cross(axv, rel)                          # (N,10,3)
     Ja = np.cross(axv, axis[:, None, :])
@@ -221,7 +350,13 @@ def fk_jac(q, pz):
 
 
 # ---------------- 批量 DLS IK ----------------
-def batch_ik(q0, pz0, p_star, d_star, mode, iters=500, pos_tol=0.004, ax_tol=0.03, pb=None):
+# 姿态偏好(零空间软目标): 只在不影响腕心/枪轴任务的前提下把冗余关节拉向
+# "人拿喷枪"的自然姿态. w=0 时完全等价旧行为; 由 main() 按 G1W_POSTURE_W 打开.
+_BIK_POST = {"w": 0.0, "q": None}
+
+
+def batch_ik(q0, pz0, p_star, d_star, mode, iters=500, pos_tol=0.004, ax_tol=0.03, pb=None,
+             post=None):
     """阻尼最小二乘: 腕心->p_star, 枪轴->d_star. 变量 = q(10)+骨盆高(1).
     纯DLS(无零空间种子拉力: 拉力会在误差大时把解拖离目标并冻结).
     pb=(N,2) 每点骨盆界限(V2 双姿态按点分 stand/crouch/trans); None=按 mode 标量界限(legacy).
@@ -249,10 +384,30 @@ def batch_ik(q0, pz0, p_star, d_star, mode, iters=500, pos_tol=0.004, ax_tol=0.0
         J[:, 3:, :10] = Ja
         J[:, :, 10] = 0.0
         J[:, 2, 10] = 1.0                          # 骨盆高度仅平移 z
+        _post_on = ((_BIK_POST["w"] > 0.0 and _BIK_POST["q"] is not None)
+                    if post is None else
+                    bool(post and _BIK_POST["q"] is not None))
         JJt = np.einsum('nij,nkj->nik', J, J)
-        A = JJt + (lam ** 2) * np.eye(6)[None]
+        A = JJt + (lam ** 2) * np.eye(J.shape[1])[None]
         y = np.linalg.solve(A, e[..., None])[..., 0]        # (na,6)
         dq = np.einsum('nij,ni->nj', J, y)                  # J^T y = DLS 步
+        # 姿态软目标走**任务零空间**: 不改变腕心/枪轴的一阶任务, 只把冗余
+        # 关节往自然姿态拉. post=False 时(点级带宽门)完全跳过.
+        if _post_on:
+            _w = float(_BIK_POST["w"])
+            _qp = np.asarray(_BIK_POST["q"], float).reshape(10)
+            _na = len(act)
+            if pb is not None:
+                _pzref = 0.5 * (pba[act, 0] + pba[act, 1])
+            else:
+                _pzref = np.full(_na, 0.5 * (plo + phi))
+            _Ainv = np.linalg.inv(A)
+            _Jpinv = np.einsum('nij,njk->nik', J.transpose(0, 2, 1), _Ainv)
+            _N = np.eye(11)[None] - np.einsum('nij,njk->nik', _Jpinv, J)
+            _post = np.column_stack([
+                np.repeat(_qp[None, :], _na, 0) - Xa[:, :10],
+                0.5 * (_pzref - Xa[:, 10])])
+            dq = dq + _w * np.einsum('nij,nj->ni', _N, _post)
         if pb is not None:
             X[act] = np.clip(Xa + dq, lo2[act], hi2[act])
         else:
@@ -278,14 +433,46 @@ def main():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
+    import time as _t; _T0=_t.time()
+    def _ph(name):
+        nonlocal _T0
+        _n=_t.time(); print(f'[耗时] {name}: {_n-_T0:.2f}s', flush=True); _T0=_n
+    # 人拿喷枪的自然姿态软目标(腰略转、肘保持弯曲、腕不拧死). 只作为冗余
+    # 自由度的偏好, 腕心/枪轴任务优先; G1W_POSTURE_W 可调, 0=关闭.
+    _POST_W = float(os.environ.get(
+        "G1W_POSTURE_W", "0") or 0.0)
+    _POST_Q = np.array([0.55, 0.0, -0.05, -0.30, -0.55, 0.35,
+                        -1.45, 0.25, 0.10, 0.35], float)
+    _qenv = os.environ.get("G1W_POSTURE_Q", "").strip()
+    if _qenv:
+        try:
+            _v = np.array([float(x) for x in _qenv.replace(";", ",").split(",")
+                           if x.strip()], float)
+            if _v.size == 10:
+                _POST_Q = _v
+        except ValueError:
+            pass
+    _BIK_POST["w"], _BIK_POST["q"] = _POST_W, _POST_Q
+    if _POST_W > 0:
+        print(f"[姿态偏好] w={_POST_W:.3f} q_pref(deg)="
+              + " ".join(f"{v:+.1f}" for v in np.degrees(_POST_Q))
+              + " (腰可放宽, 优先让肘/腕自然)")
     meta = json.load(open(os.path.join(IN, "wall_section_meta.json"), encoding="utf8"))
+    _ph('读场景meta')
     ws = np.load(os.path.join(IN, "tiangong_workspace.npz" if _ROBOT_ID == "tiangong3"
                             else "g1_workspace.npz"))
     ys_g, zs_g = ws["ys"], ws["zs"]
+    _ph('工作区加载')
 
     # ---------------- 站姿单一模式: 网格与IK种子 ----------------
     DUAL = POSTURE == "dual"
-    g_perp = ws[f"{ARM}_stand_y{YAW}_perp"]          # 垂直指向(<=15°)保证区 (θ=90档)
+    g_perp = ws[f"{ARM}_stand_y{YAW}_perp"]          # 垂直指向(<=2°)保证区 (θ=90档)
+    if _ROBOT_ID == "tiangong3":
+        # 纯垂直样本在 10 维关节空间均匀采样下很稀疏(4M 样本 ~1k 个, 2cm 网格有洞)。
+        # 对 perp 网格做 2 格(4cm)膨胀, 让等宽求解有连续的候选区; 是否真的可达
+        # 由 03 的点级 IK 与最终夹角终检裁决(膨胀造成的假可行会被打回)。
+        from scipy.ndimage import binary_dilation
+        g_perp = binary_dilation(g_perp, iterations=2)
     g_td = ws[f"{ARM}_stand_y{YAW}_tiltd"]           # 下倾(<=30°)可达 (dir=+1档)
     g_tu = ws[f"{ARM}_stand_y{YAW}_tiltu"]           # 上倾(<=30°)可达 (dir=-1档)
     qsub = ws[f"{ARM}_stand_y{YAW}_qsub"].astype(float)      # (N,11) 末列=骨盆高
@@ -304,18 +491,49 @@ def main():
         print("[V2双姿态] 蹲姿网格/IK种子已加载(骨盆 0.60~0.70), 执行序: "
               "站姿喷上半 -> 回零位过渡 -> 蹲姿喷下半")
 
-    # 保证区(垂直) y 范围(站姿)
-    yrows = np.where(g_perp.any(1))[0]
-    Y_LO, Y_HI = float(ys_g[yrows.min()]), float(ys_g[yrows.max()])
+    # 保证区 y 范围(站姿)
+    if _ROBOT_ID == "tiangong3":
+        if _T3_ANGLED:
+            # 斜喷: 下倾/上倾网格的并集才是可用横向范围(perp 网格在 y90 几乎为空)
+            _rows = np.where((g_td | g_tu).any(1))[0]
+            Y_LO, Y_HI = (float(ys_g[_rows.min()]), float(ys_g[_rows.max()])) \
+                if len(_rows) else (-0.60, 0.60)
+        else:
+            # 纯垂直的 2° 样本在网格里可能整列为空(y90 实测 0 格), 不能用 g_perp 定
+            # 横向边界. 用工作区 qsub 中腕平面附近的样本 y 范围作边界(所有姿态),
+            # 真正的可行性由 solve_band 的点级 IK 门裁决.
+            _ep = esub[:, :3]
+            _m = np.abs(_ep[:, 0] - (D_ROBOT - D_WRIST)) < 0.05
+            if _m.sum() < 10:      # 极端情况下放宽到全部样本
+                _m = np.ones(len(_ep), bool)
+            Y_LO, Y_HI = float(_ep[_m, 1].min()), float(_ep[_m, 1].max())
+    else:
+        yrows = np.where(g_perp.any(1))[0]
+        Y_LO, Y_HI = float(ys_g[yrows.min()]), float(ys_g[yrows.max()])
     # 下倾(<=30°)可达的最低腕心高度 -> 可喷下限
-    td_cols = np.where(g_td.any(0))[0]
-    z_bot_grid = float(zs_g[td_cols.min()]) if len(td_cols) else 0.30
+    # 天工3 纯垂直: 只能用 perp 网格(不能借下倾把腕心压更低), 下限由法向可达决定
+    if _ROBOT_ID == "tiangong3":
+        if _T3_ANGLED:
+            _zcols = np.where(g_td.any(0))[0]
+            z_bot_grid = float(zs_g[_zcols.min()]) if len(_zcols) else 0.30
+        else:
+            _zcols = np.where(g_perp.any(0))[0]
+            z_bot_grid = float(zs_g[_zcols.min()]) if len(_zcols) else 0.70
+    else:
+        _zcols = np.where(g_td.any(0))[0]
+        z_bot_grid = float(zs_g[_zcols.min()]) if len(_zcols) else 0.30
     Z_BOT = max(Z_MIN_ROBOT, z_bot_grid)
     H_MIN_SPRAY = Z_BOT - D_WRIST * np.tan(np.deg2rad(TILT_MAX))
     # 行高序列: 最低行向上取到 k*PITCH + PITCH/2 网格, 最高行 H_TOP, 从低到高
     k_min = int(np.ceil((H_MIN_SPRAY - PITCH / 2) / PITCH - 1e-9))
     k_min = max(k_min, 1)          # 下限钳位: 可喷下限过低时防负行高(轨迹入地)
     H_MIN_ROW = k_min * PITCH + PITCH / 2
+    # 天工3 纯垂直: 最低行的"窄带可达"会把整条矩形等宽带拖窄(0.75m 行只有 ~0.2m
+    # 横向可行, 却让上面 0.9m 可达的行陪它收窄)。G1W_STAND_HMIN 可抬站姿最低行,
+    # 与同事实测范围(世界 0.855~1.605m)对齐。G1 不设则行为不变。
+    _shmin = float(os.environ.get("G1W_STAND_HMIN", "0") or 0)
+    if _shmin > 0:
+        H_MIN_ROW = max(H_MIN_ROW, _shmin)
     hs_seq = list(np.arange(H_MIN_ROW, H_TOP + 1e-9, PITCH))
     if not hs_seq:
         raise RuntimeError(f"行高序列为空: 最低行 {H_MIN_ROW:.2f}m > 最高行 {H_TOP:.2f}m "
@@ -352,10 +570,23 @@ def main():
                   f"{crouch_cands}")
         print(f"[V2双姿态] 蹲姿下倾最低腕心z={z_bot_c:.3f} -> 理论可喷下限 {H_MIN_SPRAY_C:.3f}m "
               f"(=Z_BOT_C {Z_BOT_C:.3f} - 0.40*tan30°); 行候选 {crouch_cands}(以网格探测为准)")
-    print(f"[保证区] 站姿 y[{Y_LO:+.2f},{Y_HI:+.2f}], 下倾(<=30°)最低腕心z={z_bot_grid:.3f} "
-          f"-> Z_BOT={Z_BOT:.3f}")
-    print(f"[喷涂质量] 末端指向与墙面夹角须>=60°(倾角<=30°): 站姿可喷下限 h>={H_MIN_SPRAY:.3f}m "
-          f"(= Z_BOT {Z_BOT:.3f} - 0.40*tan30°)")
+    if _ROBOT_ID == "tiangong3":
+        if _T3_ANGLED:
+            print(f"[保证区] 斜喷(枪轴与墙面夹角 {sorted(_T3_SPRAY_ANGLES, reverse=True)}°, "
+                  f"偏航 {_T3_GUN_YAW:+.1f}°) 站姿 y[{Y_LO:+.2f},{Y_HI:+.2f}], "
+                  f"最低腕心z={z_bot_grid:.3f} -> Z_BOT={Z_BOT:.3f}")
+            print(f"[喷涂质量] 斜喷: FK 墙面夹角须>=60°(倾角<=30°); "
+                  f"站姿可喷下限 h>={H_MIN_SPRAY:.3f}m")
+        else:
+            print(f"[保证区] 纯垂直(枪轴 -z) 站姿 y[{Y_LO:+.2f},{Y_HI:+.2f}], "
+                  f"最低腕心z={z_bot_grid:.3f} -> Z_BOT={Z_BOT:.3f}")
+            print(f"[喷涂质量] 纯垂直: FK 墙面夹角须>=88°(2° 容差), 行角仅 90°; "
+                  f"站姿可喷下限 h>={H_MIN_SPRAY:.3f}m")
+    else:
+        print(f"[保证区] 站姿 y[{Y_LO:+.2f},{Y_HI:+.2f}], 下倾(<=30°)最低腕心z={z_bot_grid:.3f} "
+              f"-> Z_BOT={Z_BOT:.3f}")
+        print(f"[喷涂质量] 末端指向与墙面夹角须>=60°(倾角<=30°): 站姿可喷下限 h>={H_MIN_SPRAY:.3f}m "
+              f"(= Z_BOT {Z_BOT:.3f} - 0.40*tan30°)")
     print(f"[行高] 站姿最低行 H_MIN_ROW={H_MIN_ROW:.2f}m (=可喷下限向上取到 k*{PITCH}+{PITCH/2} 网格), "
           f"最高行 {H_TOP:.2f}m, 行距 {PITCH}m, 站姿带 {len(hs_seq)} 行: "
           + " ".join(f"{h:.2f}" for h in hs_seq))
@@ -364,19 +595,53 @@ def main():
     u_center = 0.5 * (STROKE_U[0] + STROKE_U[1])
     u_robot = u_center - 0.5 * (Y_LO + Y_HI)
     print(f"[站位] 机器人横向 u_robot={u_robot:.3f}m (世界y={U0 + u_robot:.3f}m), "
-          f"离墙 {D_ROBOT}m (误差范围0.70~0.78)")
+          f"离墙 {D_ROBOT}m (允许范围 {D_ROBOT - 0.04:.2f}~{D_ROBOT + 0.04:.2f})")
 
     # ---------------- D: 等宽 + 离散行角 + 腕心水平线 联合求解 ----------------
     # 行角θ∈{90,80,70,60}°(行常数, 可行前提下取最大); 腕心每行走严格水平线:
-    #   z_w = h + dir*0.40*tan(90°-θ) 为行常数; dir=+1 腕在墙点上方(枪下倾,tiltd网格),
-    #   dir=-1 腕在下方(枪上倾,tiltu网格); θ=90 时 z_w=h(perp网格); 指向纯俯仰。
-    ANG_OPTS = [(90, +1), (80, +1), (80, -1), (70, +1), (70, -1), (60, +1), (60, -1)]
+    #   z_w = h + dir*0.40*tan(90°-θ)/cos(yaw) 为行常数; dir=+1 腕在墙点上方
+    #   (枪下倾,tiltd网格), dir=-1 腕在下方(枪上倾,tiltu网格); θ=90 时 z_w=h。
+    # 天工3 缺省纯垂直(用户 2026-10-22 定稿): 只有 90° 一档, 枪轴全程沿墙法向。
+    # 天工3 斜喷(G1W_T3_ANGLED=1): 行角取 _T3_SPRAY_ANGLES, 再叠加绕墙法向的
+    # 偏航 _T3_GUN_YAW(绕 z 轴旋转, 不改变"枪轴-墙面夹角=θ"的口径)。
+    if _ROBOT_ID == "tiangong3":
+        ANG_OPTS = ([(90, +1)] if not _T3_ANGLED else
+                    [o for o in [(90, +1),
+                                 (80, +1), (80, -1),
+                                 (70, +1), (70, -1),
+                                 (60, +1), (60, -1)]
+                     if o[0] in _T3_SPRAY_ANGLES])
+    else:
+        ANG_OPTS = [(90, +1), (80, +1), (80, -1), (70, +1), (70, -1),
+                    (60, +1), (60, -1)]
     # 指令倾角上限钳 29.5°(非30°): 60°档是最低档, IK 指向容差(~1.7°)内解出 59.6°
     # 会穿 60° 质量线; 目标预留 0.5° 余量后容差内解仍 >=60°, 落点几何差 ~4mm 无感
     _TILT_CMD_MAX = np.deg2rad(29.5)
+    _YAW_RAD = np.deg2rad(_T3_GUN_YAW)
 
     def _phi_of(theta, dirn):
         return -dirn * min(np.deg2rad(90.0 - theta), _TILT_CMD_MAX)
+
+    def _dir_of(theta, dirn):
+        """枪轴单位向量(机器人基座系, x朝墙).
+        θ=枪轴与墙面夹角 -> |d_x|=sinθ; 偏航 ψ 把"偏离法向的竖直分量"
+        绕法向(x轴)转 ψ, 因此 3D 夹角仍严格等于 θ:
+            d = (cosα, sinα·sinψ, -dir·sinα·cosψ), α=90°-θ
+        ψ=0 时退化为纯俯仰 (cosα, 0, -dir·sinα).
+        """
+        a = min(np.deg2rad(90.0 - theta), _TILT_CMD_MAX)
+        cy, sy = np.cos(_YAW_RAD), np.sin(_YAW_RAD)
+        return np.array([np.cos(a), np.sin(a) * sy, -dirn * np.sin(a) * cy])
+
+    def _yoff_of(theta, dirn):
+        """腕心相对墙点的横向偏移: target - wrist = t*d, t=D_WRIST/d_x
+        -> wrist_y - target_y = -D_WRIST*tanα*sin(偏航), α=90°-θ."""
+        a = min(np.deg2rad(90.0 - theta), _TILT_CMD_MAX)
+        return -D_WRIST * np.tan(a) * np.sin(_YAW_RAD)
+
+    def _yoff_phi(phi):
+        """由带符号俯仰角(phi, 连接段插值值)算同一横移."""
+        return -D_WRIST * np.tan(abs(phi)) * np.sin(_YAW_RAD)
 
     def grid_for(theta, dirn, zmode="stand"):
         if zmode == "crouch":                       # V2: 蹲姿网格
@@ -388,7 +653,7 @@ def main():
         return g_td if dirn > 0 else g_tu
 
     def zw_of(h, theta, dirn):
-        return h + dirn * D_WRIST * np.tan(np.deg2rad(90.0 - theta))
+        return h + dirn * D_WRIST * np.tan(np.deg2rad(90.0 - theta)) * np.cos(_YAW_RAD)
 
     def iy_arr(y_vals):
         # 返回未夹紧的网格索引; 越界由 seg_feasible 判不可行(夹到边缘格会把网格外
@@ -401,10 +666,11 @@ def main():
         return int(np.clip(iz, 0, len(zs_g) - 1))
 
     def seg_feasible(h, theta, dirn, a, b, zmode="stand"):
-        """水平线段 y_r=u-u_robot (u∈[a,b] 步0.01) 的每个 (y_r,z_w) 都落在对应网格内?"""
+        """水平线段 y_r=u-u_robot (u∈[a,b] 步0.01) 的每个 (y_r,z_w) 都落在对应网格内?
+        斜喷时网格是按纯俯仰生成的, 只作乐观判据; 真实可达由点级 IK 门裁决."""
         us = np.arange(a, b + 1e-9, 0.01)
         g = grid_for(theta, dirn, zmode)
-        iy = iy_arr(us - u_robot)
+        iy = iy_arr(us - u_robot + _yoff_of(theta, dirn))
         if (iy < 0).any() or (iy >= len(ys_g)).any():
             return False                       # 网格外直接不可行(不夹边缘格)
         return bool(g[iy, iz_of(zw_of(h, theta, dirn))].all())
@@ -416,18 +682,71 @@ def main():
     # 全程 0.02 步采样每点收敛; 已通过的区间记档, 更窄子集直接放行(联合收窄
     # 重解时站姿行不重复检查)。
     _gate_res = {}
+    _gate_margin = {}
 
     def _ik_span_ok(h, theta, dirn, a, b, zmode):
         key = (round(float(h), 3), theta, dirn, zmode)
         for pa, pb_ in _gate_res.get(key, []):
             if pa <= a + 1e-9 and b <= pb_ + 1e-9:
                 return True                      # 更宽区间已全过, 子集必过
+        # 天工3 纯垂直: 单一最近邻种子太保守(实测 0.8m 跨度被判死, 但独立多种子
+        # 测试 48 个种子里常有 20~48 个收敛)。改用 4 邻域种子 + 4cm 粗采样,
+        # 只负责"选带宽"; 全点 2cm 的严格校验仍由主管线 IK + 夹角终检负责。
+        if _ROBOT_ID == "tiangong3":
+            us = np.arange(a, b + 1e-9, 0.04)
+            if len(us) < 2:
+                us = np.array([a, b])
+            zw = zw_of(h, theta, dirn)
+            ps = np.column_stack([np.full(len(us), D_ROBOT - D_WRIST),
+                                  us - u_robot + _yoff_of(theta, dirn), np.full(len(us), zw)])
+            d = np.tile(_dir_of(theta, dirn), (len(us), 1))
+            lo, hi = PELVIS_RANGE[zmode]
+            pzm = round(0.5 * (lo + hi), 3)
+            # NN 种子作首列 + 3 近邻兜底: 保留 0.85m 底行(9 行/0.8m 高)；
+            # K=2 虽快 0.3s 但会丢底行(8 行/0.7m)，默认取 4。
+            K = max(2, int(os.environ.get("G1W_GATE_K", "4") or 4))
+            _, _jj = tree_all.query(ps, k=K)
+            q0 = qsub_all[_jj][..., :10].astype(float).reshape(-1, 10)
+            pz0 = qsub_all[_jj][..., 10].astype(float).reshape(-1)
+            # 第一列种子换成修正轴后重训的 NN 预测(60it 收敛率 57% vs MC 33%，
+            # 见 12_train_nn_ik --robot tiangong3 --waist-deg 25)；其余 3 列保留
+            # 工作区近邻种子做兜底。
+            for _i in range(len(us)):
+                _qn = nn_ik(ps[_i], d[_i], robot=_ROBOT_ID, pelvis=pzm,
+                            rp=(_WRP if _WRP > 0 else 0.0872665),
+                            prefer="angled")
+                if _qn is not None:
+                    q0[_i * K] = np.asarray(_qn, float)
+                    pz0[_i * K] = pzm
+            ps_r = np.repeat(ps, K, axis=0)
+            d_r = np.repeat(d, K, axis=0)
+            # 门必须按 zmode 的骨盆域判(dual 蹲姿带不能拿站姿 0.96~0.99 去解)
+            pb_r = np.tile(np.array([lo, hi], float), (len(ps_r), 1))
+            qf, pf, pe, ae, cv = batch_ik(q0, pz0, ps_r, d_r, zmode,
+                                          iters=450, pos_tol=0.004, ax_tol=0.03,
+                                          pb=pb_r, post=False)
+            cv2 = cv.reshape(len(us), K)
+            cv_any = cv2.any(1)
+            # 关节裕量只作"角度偏好", 不作硬拒绝: 90° 裕量差时让 80/70/60 排前面;
+            # 若所有档都差, 仍按 θ 降序解(否则整带会被踢空, 见 2026-10-26 实测).
+            jm = np.minimum(qf - JLO[None, :], JHI[None, :] - qf).min(1)
+            jm = jm.reshape(len(us), K)
+            jm_best = np.where(cv2, jm, -np.inf).max(1)
+            _gate_margin[key] = float(jm_best.min())
+            ok = bool(cv_any.all())
+            if ok:
+                _gate_res.setdefault(key, []).append((a, b))
+            elif os.environ.get("G1W_GATE_DBG"):
+                print(f"[门诊断·t3] h={h:.2f} {theta}° [{a:.3f},{b:.3f}] {zmode}: "
+                      f"conv {int(cv_any.sum())}/{len(us)} "
+                      f"margin min {jm_best.min():.3f} (阈值 {_ANGLE_MARGIN:.3f}) "
+                      f"失败u={[round(float(us[i]),3) for i in np.where(~cv_any)[0][:6]]}")
+            return ok
         us = np.arange(a, b + 1e-9, 0.02)       # 与点生成同步长
         zw = zw_of(h, theta, dirn)
         ps = np.column_stack([np.full(len(us), D_ROBOT - D_WRIST),
-                              us - u_robot, np.full(len(us), zw)])
-        ph = _phi_of(theta, dirn)
-        d = np.tile(np.array([np.cos(ph), 0.0, np.sin(ph)]), (len(us), 1))
+                              us - u_robot + _yoff_of(theta, dirn), np.full(len(us), zw)])
+        d = np.tile(_dir_of(theta, dirn), (len(us), 1))
         lo, hi = PELVIS_RANGE[zmode]
         pzm = round(0.5 * (lo + hi), 3)
         pb = np.column_stack([np.full(len(us), lo), np.full(len(us), hi)])
@@ -438,8 +757,11 @@ def main():
         pz_mc = qsub_all[_j][:, 10].astype(float)
         n_nn = 0
         for i in range(len(us)):
-            qn = nn_ik(ps[i], d[i], robot=_ROBOT_ID, pelvis=pzm,
-                       rp=(_WRP if _WRP > 0 else 0.0872665))
+            # 天工3 的 NN 模型是按旧 +x 枪轴训练的, 纯垂直(-z)目标下种子会把解带偏;
+            # 直接用工作区最近邻 q 作种子(位置分布正确, 姿态交给 DLS 收敛)。
+            qn = (None if _ROBOT_ID == "tiangong3" else
+                  nn_ik(ps[i], d[i], robot=_ROBOT_ID, pelvis=pzm,
+                        rp=(_WRP if _WRP > 0 else 0.0872665)))
             if qn is not None:
                 q0[i] = np.asarray(qn, float)
                 n_nn += 1
@@ -450,7 +772,7 @@ def main():
         # 主管线解不动的带宽 -> 生成端出现不可达点(实测: 加强版门放行 0.596
         # 后主管线 15 点未收敛)。门的职责是"选主管线舒服的带宽", 不是炫技。
         qf, pf, pe, ae, cv = batch_ik(q0.copy(), pz0, ps, d, "stand",
-                                      iters=300, pb=pb)
+                                      iters=300, pb=pb, post=False)
         # 残余点热链救援(样条插值在主管线里的角色): 从已收敛邻居种子逐点外推
         for _sweep in range(2):
             still = np.where(~cv)[0]
@@ -464,7 +786,7 @@ def main():
                 q2, p2, _, _, c2 = batch_ik(qf[k][None].copy(),
                                             np.array([pf[k]]), ps[i:i + 1],
                                             d[i:i + 1], "stand", iters=400,
-                                            pb=pb[i:i + 1])
+                                            pb=pb[i:i + 1], post=False)
                 if c2[0]:
                     qf[i], pf[i], cv[i] = q2[0], p2[0], True
         ok = bool(cv.all())
@@ -497,10 +819,55 @@ def main():
         while True:
             if fixed is not None:
                 ulo, uhi = fixed[0], fixed[1]
+            elif _ANCHOR_LEFT:
+                # V5 逐站贴合: 左缘钉在请求带左端(内收 0.04 后), 宽度只从右收 ——
+                # 收窄/收紧重解都不动左缘, 站间衔接严格无缝
+                _lo_pin = STROKE_U[0] + 0.04
+                ulo, uhi = _lo_pin, min(STROKE_U[1] - 0.04, _lo_pin + W - 0.08)
             else:
                 raw_lo = max(STROKE_U[0], U_C - W / 2)  # 区间clip到[0.005,0.715]
                 raw_hi = min(STROKE_U[1], U_C + W / 2)
                 ulo, uhi = raw_lo + 0.04, raw_hi - 0.04  # 两端各内收0.04m(腰yaw限位后极缘点需更多余量)
+            if fixed is None and not _ANCHOR_LEFT:
+                # 逐行可及区常不以请求带中心对称 —— 天工3 实测: 站姿逐行可行区
+                # 中心比全局保证区中心偏 ~13cm, 请求带又比可及带宽(1m 墙给到
+                # 0.94m), 于是"以 U_C 为中心往两侧缩"永远缩不出可行带: 越缩越
+                # 窄(0.86 -> 0.19 <0.2m 下限直接报错)。居中等宽不可行时, 允许
+                # **整带左右平移**再判行(只加不取代: 居中可行时行为与旧版一致)。
+                # 平移量按 2cm 步长到 ±16cm, 足以覆盖天工3/G1 的保证区不对称度。
+                if W <= _W_SHIFT_MAX and (uhi - ulo) >= MIN_BAND_W - 1e-6:
+                    _cw = uhi - ulo
+                    _ok0 = all(any(_row_feas(h, t, d, ulo, uhi) for t, d in ANG_OPTS)
+                               for h in rows_h)
+                    if not _ok0:
+                        for _sh in _W_SHIFTS:
+                            _l2 = ulo + _sh
+                            _h2 = _l2 + _cw
+                            if _l2 < STROKE_U[0] + 0.04 - 1e-9 or \
+                                    _h2 > STROKE_U[1] - 0.04 + 1e-9:
+                                continue
+                            if all(any(_row_feas(h, t, d, _l2, _h2)
+                                       for t, d in ANG_OPTS) for h in rows_h):
+                                if os.environ.get("G1W_SOLVE_DBG"):
+                                    print(f"[求解·平移] {tag} 带整体平移 "
+                                          f"{_sh:+.2f}m -> [{_l2:.3f},{_h2:.3f}]")
+                                ulo, uhi = _l2, _h2
+                                break
+            if fixed is None and (uhi - ulo) < MIN_BAND_W - 1e-6:
+                # 宽度下限(用户定稿 0.2m): 收窄只会更窄, 到下限即停并报错 ——
+                # 以前能一路收到 W=0.05 收出倒挂带(宽 0.01m), 既喷不出东西
+                # 也不能拿去规划工位。
+                _req_w = (STROKE_U[1] - 0.04) - (STROKE_U[0] + 0.04)
+                _why = (f"请求带本身宽 {_req_w:.3f}m 就低于下限"
+                        if _req_w < MIN_BAND_W - 1e-6
+                        else f"收窄到 {uhi - ulo:.3f}m 仍不可行")
+                raise RuntimeError(
+                    f"喷涂带宽度下限 {MIN_BAND_W:.2f}m: {tag} 段 [{ulo:.3f},{uhi:.3f}]"
+                    f"(宽 {uhi - ulo:.3f}m) —— {_why} —— "
+                    f"请放宽腰限/调整站位/降低 h_top, 或换更宽的墙")
+            if os.environ.get("G1W_SOLVE_DBG"):
+                print(f"[求解·迭代] {tag} W={W:.2f} ulo={ulo!r} uhi={uhi!r} "
+                      f"宽={uhi-ulo!r} rows={[round(float(h),2) for h in rows_h]}")
             feas_rows = []                               # 每行可行(θ,dir)列表(ANG_OPTS已θ降序)
             ok = True
             for h in rows_h:
@@ -508,6 +875,18 @@ def main():
                 if not opts:
                     ok = False
                     break
+                _pref = _ANGLE_FOR_ROW.get(round(float(h), 2))
+
+                def _opt_key(o, _h=h, _zm=zmode, _pf=_pref):
+                    _m = _gate_margin.get((round(float(_h), 3), o[0], o[1], _zm), -1.0)
+                    _good = 0 if (_ANGLE_MARGIN <= 0 or _m >= _ANGLE_MARGIN) else 1
+                    _score = (max(0.0, _m) + _ANGLE_BIAS * (o[0] / 90.0)
+                              if _m > -0.5 else _ANGLE_BIAS * (o[0] / 90.0))
+                    return (0 if (_pf is None or o[0] == _pf) else 1,
+                            _good, -_score, -o[0])
+
+                if _pref is not None or _ROBOT_ID == "tiangong3":
+                    opts.sort(key=_opt_key)
                 feas_rows.append(opts)
             assign = None
             if ok:
@@ -522,7 +901,10 @@ def main():
                         z = zw_of(rows_h[i], theta, dirn)
                         # 竖直列模式不要求 z_w 递增: 那是水平行叠层防碰的约束; 列内
                         # 沿高度连续扫过整段, 顶段上仰时腕心自然回落(wrist上限), 无害
-                        if i == 0 or STROKE_DIR == "vertical" \
+                        # 天工3 斜喷: 下倾段(wrist高于墙点)接上倾段(wrist低于墙点)
+                        # 时 z_w 必然回落, 这是 60° 档扩到顶行的必要形态; 连接段
+                        # 方向在两行之间插值, 腕心连续, 不再强制叠层递增.
+                        if i == 0 or STROKE_DIR == "vertical" or _T3_ANGLED \
                                 or z > z_prev + 0.005 - 1e-9:
                             assign[i] = (theta, dirn)
                             if bt(i + 1, z):
@@ -586,9 +968,27 @@ def main():
     _top_ext_cands = []
 
     def _row_wide_ok(h):
-        # 探测区间 ≈ 主带目标带宽(0.54 宽): 比它窄的"可行"不算 —— 否则 1.95 这类
-        # 窄可行行会漏进主带把 W 从 0.55 拖到 0.27
-        _a = max(STROKE_U[0], U_C - 0.27); _b = min(STROKE_U[1], U_C + 0.27)
+        # 探测区间 = 以 U_C 为中心的实际求解窗口(STROKE_U 两端内收 0.04), 宽度
+        # 上限 0.54(旧"主带目标带宽"口径, 宽带/整墙探测时保持旧语义)。
+        # 2026-10-21 多工位 2m 墙实测: 条带 0.48(实际窗口 0.49)时, 旧固定 ±0.54
+        # 探测把跨得满 0.49 窗口的顶行 h=1.45 误杀踢出主带 —— G1 无顶延伸带,
+        # 顶部 10cm 直接漏喷。探测就该测"这行能不能跨满本带", 而不是与带宽
+        # 无关的常数; 但也不能只取左缘窗口(整墙阶段A 时 U_C 在墙心, 窗口须
+        # 跟着 U_C 走, 否则全行误杀, 12:00 实测踩中)。
+        # V5 左钉模式: 窗口本来就左钉, 探测同款。
+        if _ANCHOR_LEFT:
+            _a = STROKE_U[0] + 0.04
+            _b = min(STROKE_U[1] - 0.04, _a + 0.54)
+        else:
+            _a = max(STROKE_U[0] + 0.04, U_C - 0.27)
+            _b = min(STROKE_U[1] - 0.04, U_C + 0.27, _a + 0.54)
+        if _ROBOT_ID == "tiangong3":
+            # 纯垂直的网格样本太稀疏, 用点级 IK 门判"这行能不能跨满探测窗口";
+            # 斜喷模式逐档试(60°上仰能把顶行腕心压更低, 是扩高的主力)
+            if _T3_ANGLED:
+                return any(_ik_span_ok(h, t, d, _a, _b, "stand")
+                           for t, d in ANG_OPTS)
+            return _ik_span_ok(h, 90, +1, _a, _b, "stand")
         return any(seg_feasible(h, t, d, _a, _b, "stand") for t, d in ANG_OPTS)
     while hs_seq and not _row_wide_ok(hs_seq[-1]):
         _top_ext_cands.insert(0, hs_seq.pop())
@@ -596,6 +996,37 @@ def main():
         print(f"[顶保护] 顶行 {['%.2f' % h for h in _top_ext_cands]} 宽区间不可行, "
               f"移出主带(交顶部延伸带探宽); "
               + (f"主带顶行 {hs_seq[-1]:.2f}m" if hs_seq else "主带已空(全行交延伸带)"))
+    # 底部行保护(与顶保护对称, 2026-10-21 天工3 实测): 最低行横向够不到一个
+    # 有效带宽时(天工3 站姿 0.9m 站位下 h=0.65 的腕心要压到骨盆下 32cm, 横向
+    # 只剩 0.04m), 它会把整个等宽 W 拖垮 —— 0.86 -> 0.19 <0.2m 下限直接报错。
+    # 判据用"该行任取档的横向可行区最长段 < MIN_BAND_W", 不误伤 G1 底部
+    # 0.35/0.45(那两行有 ~0.36m 延伸窄带, 走延伸带机制, 不进主带)。
+    def _row_span(h, zmode="stand"):
+        if _ROBOT_ID == "tiangong3":
+            # 纯垂直: 网格太稀疏, 以点级 IK 判该行能否跨出最小带宽(0.2m);
+            # 斜喷: 90° 不行时允许 80/70/60 接管(底部 0.55~0.75m 靠 60/70)
+            _a = max(STROKE_U[0] + 0.04, U_C - 0.10)
+            if _T3_ANGLED:
+                return (MIN_BAND_W
+                        if any(_ik_span_ok(h, t, d, _a, _a + MIN_BAND_W, zmode)
+                               for t, d in ANG_OPTS) else 0.0)
+            return (MIN_BAND_W if _ik_span_ok(h, 90, +1, _a, _a + MIN_BAND_W,
+                                              zmode) else 0.0)
+        ok = np.zeros(len(ys_g), bool)
+        for _t, _d in ANG_OPTS:
+            ok |= grid_for(_t, _d, zmode)[:, iz_of(zw_of(h, _t, _d))]
+        best = cur = 0
+        for _v in ok:
+            cur = cur + 1 if _v else 0
+            best = max(best, cur)
+        return best * float(ys_g[1] - ys_g[0])
+    _bot_dropped = []
+    while len(hs_seq) > 1 and _row_span(hs_seq[0]) < MIN_BAND_W - 1e-9:
+        _bot_dropped.append(hs_seq.pop(0))
+    if _bot_dropped:
+        print(f"[底保护] 底行 {['%.2f' % h for h in _bot_dropped]} 横向可行区不足 "
+              f"{MIN_BAND_W:.2f}m, 移出主带(该高度不喷, 要覆盖用蹲姿/更近站位); "
+              f"主带底行 {hs_seq[0]:.2f}m")
     # ---- 联合等宽求解(用户定稿 2026-10-15: 必须完全等宽) ----
     # 站姿带定区间后, 蹲姿带必须在同一区间"点级IK全宽"; 不满足则联合带宽整体
     # 收窄重解 —— 替代旧行为的"低行边缘点丢弃/截断"(底部两角漏喷)。
@@ -606,18 +1037,113 @@ def main():
                           # 不把整带拖到不可用的窄带(t3 实测 0.36 会收到区间 0.27)
     # G1W_WMAX: 联合带宽上限(外层闭环重解用 —— 站点发现走线点有 IK 失败时,
     # 按上次带宽逐步收紧重跑本脚本, 直到主管线全点收敛 = 完全等宽的最终裁决)
-    _w_cap = float(os.environ.get("G1W_WMAX", "0") or 0) or 0.70
+    _env_cap = float(os.environ.get("G1W_WMAX", "0") or 0)
+    _w_cap = _env_cap or 0.70
+    # 天工3 的请求墙带可以 >0.70(同事 0.8m 覆盖): 不能再用 G1 的 0.70 硬上限,
+    # 否则 solver 从 W=0.70 起收, 内窗最多 0.62 —— 2026-10-22 实测卡在这里。
+    # 但外层闭环显式传 G1W_WMAX(收紧重解)时必须**优先用它**: 旧写法 max(env, 墙宽)
+    # 会把 0.83 的 cap 又抬回 0.90, 重试 6 次全在同一带宽原地打转(右端 3 点永远
+    # 切不掉, 21 拒绝导出)。G1 保持原 0.70 上限。
+    if _ROBOT_ID == "tiangong3" and not _env_cap:
+        _w_cap = max(_w_cap, STROKE_U[1] - STROKE_U[0])
     # IK 门准入仅 G1(用户等宽场景): t3 深蹲行主管线蹲姿骨盆域解不动, 放进主带
     # 反而把带宽拖垮 —— t3 维持网格准入+底部延伸窄条(2026-10-14 已接受形态)
     _ik_admit = (_ROBOT_ID == "g1")
-    _w0, _kicked = min(0.70, _w_cap), []
+    _w_start = (min(0.70, _w_cap) if _ROBOT_ID != "tiangong3" else _w_cap)
+    _w0, _kicked = _w_start, []
     hs_crouch = None
     Wc = u_lo_c = u_hi_c = assign_c = None
+    if not hs_seq:
+        raise RuntimeError(
+            "主带为空: 顶/底保护把所有行都移出了(点级 IK 门判不可行). "
+            "检查腰限/关节安全裕量/带宽/站位, 或降低 h_top; "
+            "若刚打开姿态偏好, 先确认点级门未叠姿态(本版已 post=False).")
+    # ---- 斜喷角度排布(用户 2026-10-26: 60/70/80 逐点可辨) ----
+    # auto  = 每行取可行最大角(旧行为, 实测 0.70m 站位下全是 80°)
+    # bands = 按行高从下到上均分: 60°(下) -> 70°(中) -> 80°(上)
+    # cycle = 从下到上循环 60/70/80
+    # fixed:NN = 全部固定 NN 度
+    _ANGLE_SCHEDULE = (os.environ.get("G1W_ANGLE_SCHEDULE", "auto") or "auto").strip().lower()
+    _ANGLE_FOR_ROW = {}
+    if _T3_ANGLED and _ANGLE_SCHEDULE != "auto":
+        _rows_s = sorted(hs_seq)
+        if _ANGLE_SCHEDULE.startswith("fixed"):
+            try:
+                _fa = int(float(_ANGLE_SCHEDULE.split(":", 1)[1]))
+            except (IndexError, ValueError):
+                raise SystemExit(f"[配置] G1W_ANGLE_SCHEDULE={_ANGLE_SCHEDULE!r} 需写成 fixed:60")
+            if _fa not in _T3_SPRAY_ANGLES:
+                raise SystemExit(f"[配置] fixed:{_fa} 不在 G1W_SPRAY_ANGLES={_T3_SPRAY_ANGLES}")
+            _ANGLE_FOR_ROW = {round(float(h), 2): _fa for h in _rows_s}
+        else:
+            _asc = sorted(_T3_SPRAY_ANGLES)
+            if _ANGLE_SCHEDULE == "bands":
+                _n = len(_rows_s); _k = len(_asc)
+                for _i, _h in enumerate(_rows_s):
+                    _ANGLE_FOR_ROW[round(float(_h), 2)] = _asc[min(_k - 1, _i * _k // max(1, _n))]
+            elif _ANGLE_SCHEDULE == "cycle":
+                for _i, _h in enumerate(_rows_s):
+                    _ANGLE_FOR_ROW[round(float(_h), 2)] = _asc[_i % len(_asc)]
+            elif _ANGLE_SCHEDULE == "ramp":
+                # 从最低行向上每行升一档: 60/70/80/90, 之后固定 90.
+                # 用户 2026-10-26: 90° 最佳; 低行 90° 够不到/姿态别扭才用斜角,
+                # 且相邻行最多差一档, 避免 70->90 一次 20° 换支.
+                _base_h = float(min(_rows_s))
+                for _h in _rows_s:
+                    _k = int(round((float(_h) - _base_h) / max(PITCH, 1e-9)))
+                    _ANGLE_FOR_ROW[round(float(_h), 2)] = _asc[min(len(_asc) - 1, max(0, _k))]
+            else:
+                raise SystemExit(f"[配置] 未知 G1W_ANGLE_SCHEDULE={_ANGLE_SCHEDULE!r} "
+                                 "(auto/bands/cycle/fixed:NN)")
+        print("[斜喷排布] " + " ".join(f"{h:.2f}m->{_ANGLE_FOR_ROW[round(float(h),2)]}°"
+                                     for h in _rows_s))
+    # 控制台闭环降档: 上一轮某行出现 >0.6rad 换支时, 该行角度降一档重解
+    # (90->80->70->60). 这是"用角度避开奇异点"的反馈通道; 降到底仍有跳变
+    # 再由控制台收紧带宽.
+    _DEG_ROWS_ENV = os.environ.get("G1W_DOWNGRADE_ROWS", "").strip()
+    if _T3_ANGLED and _DEG_ROWS_ENV:
+        _asc = sorted(_T3_SPRAY_ANGLES)
+        _chg = []
+        for _tok in _DEG_ROWS_ENV.split(","):
+            if not _tok.strip():
+                continue
+            try:
+                _h = round(float(_tok), 2)
+            except ValueError:
+                continue
+            _cur = _ANGLE_FOR_ROW.get(_h, 90)
+            _idx = _asc.index(_cur) if _cur in _asc else 0
+            _new = _asc[max(0, _idx - 1)]
+            if _new != _cur:
+                _ANGLE_FOR_ROW[_h] = _new
+                _chg.append(f"{_h:.2f}m:{_cur}->{_new}")
+        if _chg:
+            print("[斜喷降档] " + " ".join(_chg) + " (避开换支/奇异点)")
+    # 控制台显式指定某行角度(闭环降档用): "1.05:70,0.95:80"
+    _FORCE_ENV = os.environ.get("G1W_ANGLE_FORCE", "").strip()
+    if _T3_ANGLED and _FORCE_ENV:
+        _fchg = []
+        for _tok in _FORCE_ENV.split(","):
+            if ":" not in _tok:
+                continue
+            _hs, _as = _tok.split(":", 1)
+            try:
+                _h = round(float(_hs), 2); _a = int(float(_as))
+            except ValueError:
+                continue
+            if _a in _T3_SPRAY_ANGLES:
+                _ANGLE_FOR_ROW[_h] = _a
+                _fchg.append(f"{_h:.2f}m->{_a}°")
+        if _fchg:
+            print("[斜喷强制角] " + " ".join(_fchg) + " (控制台闭环)")
     while True:
-        # 站姿带: 网格判据(历次运行站姿行均全宽, 无截断问题; 点级门只用在
-        # 蹲姿行 —— 深蹲行才是"网格拒/延伸窄条"破坏等宽的来源)
-        W, u_lo, u_hi, assign_s = solve_band(hs_seq, "stand", "站姿带", w0=_w0,
-                                             ik_gate=False)
+        # 站姿带: G1 用网格判据(历次运行站姿行均全宽, 无截断问题); 天工3 纯垂直
+        # 的 2° 样本在 10 维关节空间太稀疏(4M 样本网格有洞), 改用点级 IK 门直接
+        # 判全宽可行(feas="ik" + ik_gate), 由真实 IK 决定带宽。
+        _t3 = (_ROBOT_ID == "tiangong3")
+        W, u_lo, u_hi, assign_s = solve_band(
+            hs_seq, "stand", "站姿带", w0=_w0,
+            ik_gate=_t3, feas=("ik" if _t3 else "grid"))
         if not DUAL:
             break
         cand = [h for h in crouch_cands if h not in _kicked]
@@ -642,7 +1168,7 @@ def main():
                 continue
             _kick = min(cand)          # 最深蹲姿行踢出主带(底部延伸带窄条接管)
             _kicked.append(_kick)
-            _w0 = min(0.70, _w_cap)
+            _w0 = _w_start
             print(f"[等宽·踢行] 带宽已到下限 {_W_JOINT_MIN:.2f}m, 深蹲行 h={_kick:.2f}"
                   f"仍无法全宽 -> 踢出主带(交底部延伸带), 重解")
     row_params = []
@@ -665,42 +1191,49 @@ def main():
         _ws_t = np.load(os.environ.get(
             "G1W_WS", os.path.join(IN, "tiangong_workspace.npz" if _ROBOT_ID == "tiangong3"
                                    else "g1_workspace.npz")), allow_pickle=True)
-        _qsub_t = np.vstack([_ws_t[f"right_{_m}_y60_qsub"].astype(float)
+        _qsub_t = np.vstack([_ws_t[f"right_{_m}_y{YAW}_qsub"].astype(float)
                              for _m in ("stand", "crouch")])
-        _qsub_t = _qsub_t[_qsub_t[:, 0] != 0]
-        _tree_t = _cKDTree_t(np.vstack([_ws_t[f"right_{_m}_y60_endsub"]
+        _tree_t = _cKDTree_t(np.vstack([_ws_t[f"right_{_m}_y{YAW}_endsub"]
                                         .astype(float)[:, :3] for _m in ("stand", "crouch")]))
-        _d_top = np.array([np.cos(_phi_of(60, -1)), 0.0, np.sin(_phi_of(60, -1))])
+        _d_top = np.array([np.cos(_phi_of(90, +1)), 0.0, np.sin(_phi_of(90, +1))])
         _ext_top = []
         for _h in _top_cands:
-            _zw = float(zw_of(_h, 60, -1))
             _got = None
-            for _W in (0.40, 0.30, 0.20, 0.15, 0.10):      # 先宽后窄
+            for _theta, _dirn in ANG_OPTS:                 # 斜喷: 60°上仰优先补顶
                 if _got is not None:
                     break
-                _a = max(STROKE_U[0], U_C - _W / 2) + 0.02
-                _b = min(STROKE_U[1], U_C + _W / 2) - 0.02
-                if _b - _a < _W - 0.05:
-                    continue
-                _us = np.arange(_a, _b + 1e-9, 0.02)
-                _ps = np.column_stack([np.full(len(_us), D_ROBOT - D_WRIST),
-                                       _us - u_robot, np.full(len(_us), _zw)])
-                _j = _tree_t.query(_ps)[1]
-                _sq = _qsub_t[_j][:, :10].copy()
-                for _pz in (0.985, 0.975, 0.96):           # 站姿带内骨盆档
-                    _pb = np.column_stack([np.full(len(_us), _pz - 0.012),
-                                           np.full(len(_us), _pz + 0.012)])
-                    _, _, _, _, _cv = batch_ik(_sq.copy(), np.full(len(_us), _pz),
-                                                _ps, np.tile(_d_top, (len(_us), 1)),
-                                                "stand", iters=600, pb=_pb)
-                    if _cv.all():
-                        _got = dict(h=round(float(_h), 2), z_w=_zw, angle_deg=60, dir=-1,
-                                    zone="stand", u_lo=round(_a, 3), u_hi=round(_b, 3),
-                                    pz_band=(_pz - 0.012, _pz + 0.012))
+                _zw = float(zw_of(_h, _theta, _dirn))
+                _d = _dir_of(_theta, _dirn)
+                for _W in (0.40, 0.30, 0.20, 0.15, 0.10):  # 先宽后窄
+                    if _got is not None:
                         break
+                    _a = max(STROKE_U[0], U_C - _W / 2) + 0.02
+                    _b = min(STROKE_U[1], U_C + _W / 2) - 0.02
+                    if _b - _a < _W - 0.05:
+                        continue
+                    _us = np.arange(_a, _b + 1e-9, 0.02)
+                    _ps = np.column_stack([np.full(len(_us), D_ROBOT - D_WRIST),
+                                           _us - u_robot + _yoff_of(_theta, _dirn),
+                                           np.full(len(_us), _zw)])
+                    _j = _tree_t.query(_ps)[1]
+                    _sq = _qsub_t[_j][:, :10].copy()
+                    for _pz in (0.985, 0.975, 0.96):       # 站姿带内骨盆档
+                        _pb = np.column_stack([np.full(len(_us), _pz - 0.012),
+                                               np.full(len(_us), _pz + 0.012)])
+                        _, _, _, _, _cv = batch_ik(_sq.copy(), np.full(len(_us), _pz),
+                                                   _ps, np.tile(_d, (len(_us), 1)),
+                                                   "stand", iters=600, pb=_pb)
+                        if _cv.all():
+                            _got = dict(h=round(float(_h), 2), z_w=_zw,
+                                        angle_deg=int(_theta), dir=int(_dirn),
+                                        zone="stand", u_lo=round(_a, 3), u_hi=round(_b, 3),
+                                        pz_band=(_pz - 0.012, _pz + 0.012))
+                            break
             if _got is not None:
                 _ext_top.append(_got)
-                print(f"[顶延伸] h={_h:.2f}m 60°上仰 窄条宽 {(_got['u_hi']-_got['u_lo']):.2f}m "
+                print(f"[顶延伸] h={_h:.2f}m {_got['angle_deg']}°"
+                      f"{'下倾' if _got['dir'] > 0 else '上倾'} 窄条宽 "
+                      f"{(_got['u_hi']-_got['u_lo']):.2f}m "
                       f"u[{_got['u_lo']:.3f},{_got['u_hi']:.3f}] pz~{_got['pz_band'][0]+0.012:.3f}")
             else:
                 print(f"[顶延伸] h={_h:.2f}m 不可达(腕z={_zw:.3f} 超站姿极限), 跳过 — "
@@ -719,17 +1252,17 @@ def main():
         # 下倾腕心下限(Z_BOT_C~0.58)把行地板保守卡在0.35. 延伸行绕开网格、
         # 逐行 IK 探宽(底部两侧不可达 -> 延伸行比主带窄, 主带结构不动).
         _EXT_FLOOR = float(os.environ.get("G1W_EXT_FLOOR", "0.35"))  # 默认关(=蹲姿地板): 弯腰延伸行有分支翻转, 用户定稿先不喷最下面
-        if _EXT_FLOOR < min(hs_crouch) - 1e-9:
+        if _EXT_FLOOR < min(hs_crouch) - 1e-9 and _ROBOT_ID != "tiangong3":
             _pz_ext = 0.30                       # 延伸行骨盆(策略 height_cmd 下限带内)
             from scipy.spatial import cKDTree as _cKDTree
             _ws_npz = np.load(os.environ.get(
     "G1W_WS", os.path.join(IN, "tiangong_workspace.npz" if _ROBOT_ID == "tiangong3"
                            else "g1_workspace.npz")),
                               allow_pickle=True)
-            _qsub_ext = np.vstack([_ws_npz[f"right_{_m}_y60_qsub"].astype(float)
+            _qsub_ext = np.vstack([_ws_npz[f"right_{_m}_y{YAW}_qsub"].astype(float)
                                    for _m in ("stand", "crouch")])
             _tree_ext = _cKDTree(np.vstack([
-                _ws_npz[f"right_{_m}_y60_endsub"].astype(float)[:, :3]
+                _ws_npz[f"right_{_m}_y{YAW}_endsub"].astype(float)[:, :3]
                 for _m in ("stand", "crouch")]))
             # 延伸行骨盆 0.30 < G1W_CROUCH_LO: 放宽蹲姿带下界(点级 pb 用)
             PELVIS_RANGE["crouch"] = (min(0.30, PELVIS_RANGE["crouch"][0]),
@@ -781,13 +1314,15 @@ def main():
         H_MIN_SPRAY_MIN = min(H_MIN_SPRAY, H_MIN_SPRAY_C)
         print(f"[联合求解·蹲姿带] 与站姿带同区间[{u_lo_c:.3f},{u_hi_c:.3f}](两带对齐, 用户定稿); "
               f"蹲姿行 " + " ".join(f"{h:.2f}" for h in hs_crouch))
-    if STROKE_DIR != "vertical":
+    if STROKE_DIR != "vertical" and not _T3_ANGLED:
         assert all(b["z_w"] - a["z_w"] >= 0.005 - 1e-6
                    for a, b in zip(row_params, row_params[1:])
                    if b["zone"] == a["zone"]), \
             "同姿态带内 z_w 未严格递增!"
     print(f"[联合求解·站姿带] 统一宽度 W={W:.2f}m (中心u_c={U_C}, clip{STROKE_U}, 两端内收0.02m) "
-          f"-> 统一区间 [{u_lo:.3f},{u_hi:.3f}] (宽 {u_hi - u_lo:.3f}m; z_w叠层严格递增)")
+          f"-> 统一区间 [{u_lo:.3f},{u_hi:.3f}] (宽 {u_hi - u_lo:.3f}m; "
+          + ("z_w 允许下倾接上倾回落)" if _T3_ANGLED else "z_w叠层严格递增)"))
+    _ph('行集+联合等宽求解')
     for rp in row_params:
         tag = "垂直" if rp["angle_deg"] == 90 else ("枪下倾" if rp["dir"] > 0 else "枪上倾")
         print(f"[行参数] h={rp['h']:.2f}m({rp['zone'][0]}) z_w={rp['z_w']:.3f}m "
@@ -912,31 +1447,31 @@ def main():
                     for _uq in np.linspace(_pu, _cu, n_samples(_pu, _cu))[1:-1]:
                         _fq, _zw = lad_at(_zn, _ph_t)
                         rows.append((float(_uq), float(_ph_t), "hop", "yellow",
-                                     float(_uq) - u_robot, _zw, _fq, _zn))
+                                     float(_uq) - u_robot + _yoff_phi(_fq), _zw, _fq, _zn))
                 for _hq in np.linspace(_ha, _hb, n_samples(_ha, _hb)):
                     _hq = float(_hq)
                     _fq, _zw = lad_at(_zn, _hq)
                     rows.append((_cu, _hq, "stroke",
                                  "red" if in_obstacle(_cu, _hq) else "green",
-                                 _cu - u_robot, _zw, _fq, _zn))
+                                 _cu - u_robot + _yoff_phi(_fq), _zw, _fq, _zn))
             if _zi == 0 and DUAL and rows:
                 # 姿态翻转过渡(kind=transition): 05 在 zone 翻转处整段替换为回零位过渡
                 _pu, _ph = rows[-1][0], rows[-1][1]
                 _zn2 = zones_seq[1]
                 _b2 = [rp for rp in row_params if rp["zone"] == _zn2]
                 _h2 = min(rp["h"] for rp in _b2)    # 蹲姿第一列(k=0)自底起
-                for _t, (_uq, _hq) in enumerate(zip(
+                for _th, (_uq, _hq) in enumerate(zip(
                         np.linspace(_pu, cols_u[0], 12), np.linspace(_ph, _h2, 12))):
-                    _zq = "stand" if 2 * (_t + 1) <= 12 else "crouch"
+                    _zq = "stand" if 2 * (_th + 1) <= 12 else "crouch"
                     # 站/蹲阶梯值连续混合(w=smoothstep): 避免硬切换造成 zw/φ 阶跃
-                    _w = (_t + 1) / 12.0
+                    _w = (_th + 1) / 12.0
                     _w = _w * _w * (3.0 - 2.0 * _w)
                     _fs, _zs = lad_at("stand", float(_hq))
                     _fc, _zc = lad_at("crouch", float(_hq))
                     _fq = _fs + (_fc - _fs) * _w
                     _zw = _zs + (_zc - _zs) * _w
                     rows.append((float(_uq), float(_hq), "transition", "yellow",
-                                 float(_uq) - u_robot, _zw, _fq, _zq))
+                                 float(_uq) - u_robot + _yoff_phi(_fq), _zw, _fq, _zq))
         print(f"[V3竖直列] {_K} 列 u={['%.3f' % c for c in cols_u]} 列距{_pc:.3f}m; "
               f"带序 {'->'.join(zones_seq)}; 列内竖直走线+列间hop(非喷涂)"
               + ("; 带间回零位过渡(transition)" if DUAL else ""))
@@ -950,7 +1485,7 @@ def main():
                 rp0 = row_params[r - 1]
                 phi0 = _phi_of(rp0["angle_deg"], rp0["dir"])
                 uc = us[0]                                  # = 上一行u_b: 行端常数
-                y_rc = uc - u_robot
+                y_rc = uc - u_robot + _yoff_phi(phi)
                 hh = np.linspace(rp0["h"], h, n_samples(rp0["h"], h))[1:]
                 seam = rp["zone"] != rp0["zone"]            # V2 姿态接缝(stand->crouch)
                 for k, hq in enumerate(hh):
@@ -962,15 +1497,16 @@ def main():
                     uq = (float(u_prev_end + (uc - u_prev_end) * t) if seam else float(uc))
                     rows.append((uq, float(hq), "transition" if seam else "connector",
                                  "yellow",                 # 连接/过渡段强制标黄: 不做障碍红判定,
-                                 uq - u_robot,             # 下游按非喷涂段处理(角度规范豁免)
+                                 uq - u_robot + _yoff_phi(phi0 + (phi - phi0) * t),  # 下游按非喷涂段处理(角度规范豁免)
                                  rp0["z_w"] + (zw - rp0["z_w"]) * t,     # z_w 线性
                                  phi0 + (phi - phi0) * t,               # 俯仰角线性插值
                                  (zq if seam else rp["zone"])))
             for u in us:                                    # 行内水平走线点
                 rows.append((float(u), h, "stroke",
                              "red" if in_obstacle(u, h) else "green",
-                             u - u_robot, zw, phi, rp["zone"]))
+                             u - u_robot + _yoff_of(theta, dirn), zw, phi, rp["zone"]))
             u_prev_end = float(us[-1])
+    _ph('之字形生成(角度分配)')
     print(f"[之字形] {len(hs_seq)} 行, 站姿带u区间[{u_lo:.3f},{u_hi:.3f}]"
           + (f", 蹲姿带u区间[{u_lo_c:.3f},{u_hi_c:.3f}](两带各自等宽, 共用中心)"
              if DUAL else "(统一u区间)")
@@ -997,26 +1533,45 @@ def main():
          if (z == "crouch" and "pz_band" in {} or True) else PELVIS_RANGE[z])
         for k, z, h in zip(kind_w, zone_w, h_w)], float) if DUAL else None)
 
-    # ---------------- 机器人轨迹映射: 腕心位置 + 纯俯仰指向 ----------------
-    # x: 腕平面 x_w = D_ROBOT - D_WRIST; 指向 d = (cosφ, 0, sinφ): 左右分量恒=0
+    # ---------------- 机器人轨迹映射: 腕心位置 + (俯仰+偏航)指向 ----------------
+    # x: 腕平面 x_w = D_ROBOT - D_WRIST; 指向 d 由行角 θ 与偏航 ψ 合成:
+    #   d = (cosα·cosψ, cosα·sinψ, -dir·sinα), α=90-θ
+    # ψ=0 时退化为纯俯仰 (cosφ, 0, sinφ), 与旧版完全一致。
     wall_xyz = np.stack([np.full(len(u_w), X_FACE), U0 + u_w, FLOOR_Z + h_w], 1)
     wri_xyz = np.stack([np.full(len(u_w), X_FACE - D_WRIST),
                         U0 + u_robot + y_r, FLOOR_Z + z_r], 1)
-    d_star = np.stack([np.cos(phi_w), np.zeros_like(phi_w), np.sin(phi_w)], 1)
-    tilt_deg = np.degrees(np.abs(phi_w))           # 指令倾角(与墙面法向夹角)
-    assert tilt_deg.max() <= TILT_MAX + 1e-9, "指向倾角超出30°(离散行角/插值构造保证≤30°)"
-    perp_ok = tilt_deg <= 0.5                      # 实际近垂直(90°)的点
-    n_perp_cmd = int(((phi_w == 0.0) & (kind_w == "stroke")).sum())
+    _cy, _sy = np.cos(_YAW_RAD), np.sin(_YAW_RAD)
+    _dir_w = np.where(phi_w <= 0.0, 1, -1)         # +1 枪下倾(腕在墙点上方), -1 枪上倾
+    d_star = np.stack([np.cos(phi_w),
+                       -_dir_w * np.sin(phi_w) * _sy,
+                       np.sin(phi_w) * _cy], 1)
+    tilt_deg = np.degrees(np.abs(phi_w))           # 垂直面内倾角(与墙面法向夹角)
+    spray_angle_w = 90.0 - tilt_deg                # 枪轴与墙面夹角(连接段为插值值)
+    for rp in row_params:                          # 走线点回填行角原值(避免 60.5 这类钳制值)
+        mrow = (kind_w == "stroke") & (np.abs(h_w - rp["h"]) < 1e-9)
+        spray_angle_w[mrow] = float(rp["angle_deg"])
+    pitch_deg_w = tilt_deg.copy()
+    yaw_deg_w = np.full(len(u_w), float(_T3_GUN_YAW))
+    assert tilt_deg.max() <= TILT_MAX + 1e-9, (
+        f"指向倾角 {tilt_deg.max():.2f}° 超出 {TILT_MAX:.1f}°"
+        "(离散行角/插值构造保证不超)")
+    perp_ok = spray_angle_w >= 89.5                # 实际近垂直(90°)的点
+    n_perp_cmd = int(((spray_angle_w >= 89.5) & (kind_w == "stroke")).sum())
     ang_rows = {}
     for rp in row_params:
         k = f"{rp['angle_deg']}°"
         ang_rows[k] = ang_rows.get(k, 0) + 1
     print(f"[映射] 走线点 {int((kind_w == 'stroke').sum())} (垂直指向行 "
           f"{sum(1 for q in row_params if q['angle_deg'] == 90)} 行, 共{n_perp_cmd}点), "
-          f"连接段 {int((kind_w == 'connector').sum())}点; 行角分布 {ang_rows}")
+          f"连接段 {int((kind_w == 'connector').sum())}点; 行角分布 {ang_rows}, "
+          f"偏航 {_T3_GUN_YAW:+.1f}°")
     print(f"[映射] 指令倾角 max {tilt_deg.max():.1f}° (行角离散+插值, 构造保证≤{TILT_MAX:.0f}°), "
-          f"指向横向分量恒=0")
+          f"指向横向分量 max {np.abs(d_star[:, 1]).max():.3f} "
+          f"(偏航 {_T3_GUN_YAW:+.1f}° 的构造值)")
     print(f"[机器人轨迹z] 最低 {z_r.min():.3f}m (安全要求>=0.15), 最高 {z_r.max():.3f}m")
+    print(f"[映射] 墙面行高 {h_w.min():.2f}~{h_w.max():.2f}m, "
+          f"腕心z {z_r.min():.3f}~{z_r.max():.3f}m (两张图标题同口径)")
+    _ph('之字形映射')
 
     # ---------------- 快速IK: 锚点求解 + 样条插值 + 增量修正 (智能加速) ----------------
     # 逐点多种子IK+逐点整流(旧版~2min)替换为: ~90个锚点顺序热启动真IK(自然连续)
@@ -1036,31 +1591,44 @@ def main():
     kd = np.where(kind_w == "connector")[0]
     for seg in (np.split(kd, np.where(np.diff(kd) > 1)[0] + 1) if len(kd) else []):
         anchor_set.add(int(seg[0])); anchor_set.add(int(seg[-1]))
+    if _T3_ANGLED:
+        # 斜喷的可行解支比纯垂直窄很多: 4 个稀疏锚点+样条会在行中段跨到不可行支
+        # (2026-10-26 实测 308/403 未收敛). 全点锚 + 8 邻域种子 + 前点热启动,
+        # 样条退化为恒等, 由后续修正/整流只做小幅收敛.
+        anchor_set.update(range(N))
     anchor_idx = np.array(sorted(anchor_set), int)
     n_anchor = len(anchor_idx)
 
     # 2) 锚点顺序求解(热启动链; 收敛候选中取与上一锚点差最小者 => 锚点链连续)
     q_ik = np.zeros((N, 10)); pz_ik = np.zeros(N)
     rng_a = np.random.default_rng(11)
-    _, j_mc = tree_all.query(p_star_rel[anchor_idx], k=2)
-    prev_q, prev_pz, n_anchor_ok = None, None, 0
+    _k_mc = 8 if _T3_ANGLED else 2
+    _, j_mc = tree_all.query(p_star_rel[anchor_idx], k=_k_mc)
+    if _k_mc == 2:
+        j_mc = j_mc[:, None] if j_mc.ndim == 1 else j_mc
+    prev_q = _SEED_Q.copy() if _SEED_Q is not None else None
+    prev_pz = _PZ_SEED if _SEED_Q is not None else None
+    n_anchor_ok = 0
     for r, i in enumerate(anchor_idx):
         # 种子分梯队批量并行: 一梯队(NN+热种子, 小iters快收敛) -> 二梯队(MC+噪声, 大iters)
         # NN-IK 条件输入(V2 通用大模型): 骨盆=该点姿态带中点, 腰限=当前档位
+        # 锚点用 perp 旧模型(解支与旧版一致, 保住连续性); 斜喷模型只在点级门里
+        # 用于角度可行性评估, 避免把锚点链带到另一支(2026-10-27 实测)。
         q_nn = nn_ik(p_star_rel[i], d_star[i], robot=_ROBOT_ID,
                      pelvis=(float(pt_pb[i].mean()) if DUAL else _PZ_SEED),
-                     rp=(_WRP if _WRP > 0 else 0.0872665))
+                     rp=(_WRP if _WRP > 0 else 0.0872665), prefer="perp")
         t1, t2 = [], []
         if q_nn is not None:
             t1.append((np.asarray(q_nn, float), _PZ_SEED))
         if prev_q is not None:
             t1.append((prev_q.copy(), prev_pz))
-        t2.append((qsub_all[j_mc[r, 0]][:10].astype(float).copy(),
-                   float(qsub_all[j_mc[r, 0]][10])))
+        for _kk in range(_k_mc):
+            t2.append((qsub_all[j_mc[r, _kk]][:10].astype(float).copy(),
+                       float(qsub_all[j_mc[r, _kk]][10])))
         if prev_q is not None:
             t2.append((prev_q + rng_a.uniform(-0.15, 0.15, 10), prev_pz))
         best = None
-        for tier, it in ((t1, 180), (t2, 700)):
+        for tier, it in ((t1, 180), (t2, (900 if _T3_ANGLED else 700))):
             if not tier:
                 continue
             qs = np.array([sq for sq, _ in tier])
@@ -1073,9 +1641,12 @@ def main():
                                               if DUAL else None))
             for k in np.where(cv)[0]:
                 jump = float(np.abs(qf[k] - prev_q).max()) if prev_q is not None else 0.0
-                if best is None or jump < best[0]:
-                    best = (jump, qf[k].copy(), float(pf[k]))
-            if best is not None and best[0] < 0.35:
+                _m = float(np.min(np.minimum(qf[k] - JLO, JHI - qf[k])))
+                _pen = max(0.0, _MARGIN_MIN - _m)
+                _cost = jump + 8.0 * _pen
+                if best is None or _cost < best[0]:
+                    best = (_cost, qf[k].copy(), float(pf[k]), jump)
+            if best is not None and best[3] < 0.35:
                 break
         if best is not None:
             prev_q, prev_pz = best[1], best[2]
@@ -1101,6 +1672,9 @@ def main():
     q_ik[_i0a:_i1a + 1] = cs_q(_xa[_i0a:_i1a + 1])    # 中段(锚点覆盖区)用样条
     pz_ik[:] = np.interp(_xa, ok_a, pz_ik[ok_a])
     qd_pre = np.abs(np.diff(q_ik, axis=0)).max(1)          # 修正前(样条)相邻差
+    # 整流(坏对修复/支延续/偏置)只允许改善连续性; 2026-10-22 实测整流把
+    # 0.433rad 的最大跳变弄成 1.237rad(多切了一次分支), 必须能回退。
+    q_snap, pz_snap = q_ik.copy(), pz_ik.copy()
 
     # 4) 全点FK校验 + 增量修正(小步DLS): 位置>4mm / 轴差>0.03 / 走线点角度下限保护
     ang_cmd = 90.0 - np.degrees(np.abs(phi_w))              # 每点指令角
@@ -1269,11 +1843,79 @@ def main():
     n_bias2 = bias_pass()          # 支延续可能覆盖压线偏置解 -> 再补一轮
     qd_post = np.abs(np.diff(q_ik, axis=0)).max(1)
     q_contig_max = float(qd_post.max())
+    if q_contig_max > float(qd_pre.max()) + 0.05:
+        _worse = q_contig_max
+        q_ik[:], pz_ik[:] = q_snap, pz_snap
+        qd_post = np.abs(np.diff(q_ik, axis=0)).max(1)
+        q_contig_max = float(qd_post.max())
+        print(f"[IK·整流回退] 整流后最大跳变 {_worse:.3f} > 整流前 "
+              f"{qd_pre.max():.3f}+0.05, 已回退到整流前解", flush=True)
     runtime_ik = _time.time() - _t0
     print(f"[IK·连续] 坏对修复 {n_pairfix} 处, 支延续 {n_branch} 点, "
           f"相邻最大关节差 {q_contig_max:.3f} rad "
           f"({int((qd_post > 0.6).sum())} 处>0.6)")
 
+    # ---- 斜喷连续性补修(2026-10-26): 全点锚仍然可能在换角/奇异点处换支,
+    # 出现一次 >1rad 的相邻跳变. 对坏对的**后点**用"前点热启动 + 速度外推 +
+    # 扰动"多种子重解, 只接受位置/轴向达标且跳变更小的解. 两遍传播.
+    if _T3_ANGLED:
+        _n_fix_c = 0
+        for _sweep in range(2):
+            _qd = np.abs(np.diff(q_ik, axis=0)).max(1)
+            _bad = list(np.where(_qd > 0.5)[0])
+            if not _bad:
+                break
+            for i in _bad:
+                j = i + 1
+                if j >= N:
+                    continue
+                _seeds = [q_ik[i].copy()]
+                if i > 0:
+                    _seeds.append(q_ik[i] + (q_ik[i] - q_ik[i - 1]))
+                for _ in range(6):
+                    _seeds.append(q_ik[i] + rng_a.normal(0, 0.18, 10))
+                _seeds.append(q_ik[j].copy())
+                _seeds = np.array(_seeds, float)
+                qf, pf, pe, ae, cv = batch_ik(
+                    _seeds, np.full(len(_seeds), pz_ik[i]),
+                    np.repeat(p_star_rel[j:j + 1], len(_seeds), 0),
+                    np.repeat(d_star[j:j + 1], len(_seeds), 0),
+                    "stand", iters=1800, pos_tol=0.004, ax_tol=0.03,
+                    pb=(np.repeat(pt_pb[j][None], len(_seeds), 0) if DUAL else None))
+                _jump = np.abs(qf - q_ik[i][None, :]).max(1)
+                _jump[~cv] = np.inf
+                k = int(np.argmin(_jump))
+                if np.isfinite(_jump[k]) and _jump[k] < _qd[i] - 1e-3:
+                    q_ik[j], pz_ik[j] = qf[k], pf[k]
+                    _n_fix_c += 1
+        if _n_fix_c:
+            qd_post = np.abs(np.diff(q_ik, axis=0)).max(1)
+            q_contig_max = float(qd_post.max())
+            print(f"[IK·连续补修] 斜喷换支点重解 {_n_fix_c} 处 -> "
+                  f"相邻最大关节差 {q_contig_max:.3f} rad "
+                  f"({int((qd_post > 0.6).sum())} 处>0.6)", flush=True)
+
+    # 样条插值在锚点之间可能轻微超出关节限位(2026-10-22 天工3 实测 wrist_pitch
+    # 1.350 > URDF 1.326, 超 24mrad): IK 各轮只以位置/轴向误差判收敛, 样条过冲
+    # 不会被修正。统一钳回 URDF 限位并重算误差, 越限点若因此失真会落入未收敛
+    # 统计, 由外层收紧带宽重解(21/05 导出端还有一道数值级钳制)。
+    _q_over = int(np.count_nonzero((q_ik < JLO - 1e-9) | (q_ik > JHI + 1e-9)))
+    if _q_over:
+        q_ik = np.clip(q_ik, JLO, JHI)
+        print(f"[IK·限位] {_q_over} 个关节值超 URDF 限位(样条过冲), 已钳制并重算误差")
+    # 安全统计: 钳制后重算连续性; 并统计离限位裕量/贴限位点数(实机跟踪守卫
+    # 最容易在"关节顶着限位"和"相邻大幅跳变"两种点中止)。
+    _jm = np.minimum(q_ik - JLO, JHI - q_ik)
+    _jm_min = float(_jm.min())
+    _n_limit = int((_jm.min(1) < 0.01).sum())
+    _qd2 = np.abs(np.diff(q_ik, axis=0)).max(1)
+    q_contig_max = float(_qd2.max())
+    _n_jump = int((_qd2 > 0.6).sum())
+    _jump_rows = sorted({round(float(h_w[i]), 2) for i in np.where(_qd2 > 0.6)[0]}
+                        | {round(float(h_w[i + 1]), 2)
+                           for i in np.where(_qd2 > 0.6)[0]})
+    print(f"[IK·安全] 关节裕量 min {_jm_min:.3f} rad, 贴限位(<0.01rad) "
+          f"{_n_limit}/{N} 点, 相邻跳变>0.6rad {_n_jump} 处")
     # 收敛统计(口径: 位置<4mm且轴<0.03=严格档; <8mm=边缘档; 角度下限见终检)
     p_c, ax_c = fk_wrist(q_ik, pz_ik)
     pe = np.linalg.norm(p_star_rel - p_c, axis=1)
@@ -1289,17 +1931,24 @@ def main():
     # ---------------- 喷涂质量终检: 对最终关节解FK实测枪轴与墙面夹角 ----------------
     _, ax_ach = fk_wrist(q_ik, pz_ik)
     ang_wall = 90.0 - np.degrees(np.arccos(np.clip(ax_ach[:, 0], -1, 1)))
-    stroke_m2 = kind_w == "stroke"      # 角度规范只约束横向走线(连接段豁免, 用户定稿)
-    angle_rule_ok = bool((ang_wall[stroke_m2] >= 60.0).all())
+    stroke_m2 = kind_w == "stroke"      # G1 角度规范只约束横向走线(连接段豁免, 用户定稿)
+    # 天工3 纯垂直: 全部点(含连接段)都要求枪轴沿法向, 允许 IK 容差内的 2° 偏离;
+    # 天工3 斜喷: 全部点要求与墙面夹角 >= 行角下限(60°), 连接段插值也须达标。
+    _check_m = (np.ones(N, bool) if _ROBOT_ID == "tiangong3" else stroke_m2)
+    _min_ang = ((90.0 - _PER_CHECK_DEG)
+                if (_ROBOT_ID == "tiangong3" and not _T3_ANGLED) else 60.0)
+    angle_rule_ok = bool((ang_wall[_check_m] >= _min_ang).all())
     ax_dot = np.clip(np.einsum('ij,ij->i', ax_ach, d_star), -1, 1)
     print(f"[喷涂质量终检] 关节解FK实测墙面夹角 [{ang_wall.min():.1f}, {ang_wall.max():.1f}]° "
-          f"(要求>=60°, {'全部满足' if angle_rule_ok else '存在违规!'}), "
+          f"(要求>={_min_ang:.0f}°, {'全部满足' if angle_rule_ok else '存在违规!'}), "
           f"与目标指向偏差 max {np.degrees(np.arccos(ax_dot.min())):.2f}°")
 
     # ---------------- F: 自检 ----------------
-    # (c)两模式共用: 指向无横向分量(枪臂恒在"机器人-墙面"法向垂面内, 用户定稿)
+    # (c)两模式共用: 指向横向分量。G1/天工3纯垂直恒=0; 天工3斜喷为偏航构造值。
     lat_cmd = float(np.abs(d_star[:, 1]).max())
     lat_fk = float(np.abs(ax_ach[:, 1]).max())
+    _lat_ok = bool(_T3_ANGLED or lat_cmd == 0.0)
+    _lat_req = ("构造值" if _T3_ANGLED else "0")
     if STROKE_DIR == "vertical":
         # V3 竖直列自检: (a)列内走线点u极差=0(严格竖直线) (b)列覆盖(高度极差与点数)
         uptp_cols, angvar_cols = [], []
@@ -1311,12 +1960,12 @@ def main():
             angvar_cols.append(float(np.var(ang_wall[mcol])))
         uptp_max = max(uptp_cols) if uptp_cols else 9.9
         angvar_max_col = max(angvar_cols) if angvar_cols else 9.9
-        wrist_horiz_ok = bool(uptp_max == 0.0 and lat_cmd == 0.0)
+        wrist_horiz_ok = bool(uptp_max == 0.0 and _lat_ok)
         print(f"[自检a·V3] 各列走线点u极差 max={uptp_max:.1e} m (要求=0: 严格竖直线), "
               f"共 {len(uptp_cols)} 列")
         print(f"[自检b·V3] 各列实测墙面夹角方差 max={angvar_max_col:.2e} deg² "
               f"(列内沿高度阶梯变角, 仅作参考)")
-        print(f"[自检c] 指向横向分量: 指令 max={lat_cmd:.1e} (要求=0: 枪臂在法向垂面内), "
+        print(f"[自检c] 指向横向分量: 指令 max={lat_cmd:.4f} (要求={_lat_req}), "
               f"FK实测 max={lat_fk:.4f} (轴向容差0.03内)")
         if not wrist_horiz_ok:
             print("[自检] 竖直列/垂面内指向自检未通过!")
@@ -1331,11 +1980,11 @@ def main():
             angvar_rows.append(float(np.var(ang_wall[mrow])))   # (b) 走线点实测夹角方差
         zptp_max = max(zptp_rows)
         zstd_max, angvar_max = max(zstd_rows), max(angvar_rows)
-        wrist_horiz_ok = bool(zptp_max == 0.0 and angvar_max < 4.0 and lat_cmd == 0.0)
+        wrist_horiz_ok = bool(zptp_max == 0.0 and angvar_max < 4.0 and _lat_ok)
         print(f"[自检a] 各行走线点腕心z极差(max-min) max={zptp_max:.1e} m (要求=0: 严格水平线), "
               f"标准差 max={zstd_max:.1e} m (np.mean浮点舍入量级)")
         print(f"[自检b] 各行实测墙面夹角方差 max={angvar_max:.2e} deg² (要求≈0: 行角一致, <4.0)")
-        print(f"[自检c] 指向横向分量: 指令 max={lat_cmd:.1e} (要求=0: 纯俯仰), "
+        print(f"[自检c] 指向横向分量: 指令 max={lat_cmd:.4f} (要求={_lat_req}), "
               f"FK实测 max={lat_fk:.4f} (轴向容差0.03内)")
         if not wrist_horiz_ok:
             print("[自检] 腕心水平线/行角一致性自检未通过!")
@@ -1352,13 +2001,16 @@ def main():
         w = csv.writer(f)
         w.writerow(["seq", "zone", "kind", "class", "mode", "perp", "wall_u_m", "wall_h_m",
                     "wrist_x_m", "wrist_y_m", "wrist_z_m", "axis_dx", "axis_dy", "axis_dz",
-                    "tilt_deg", "ik_ok", "pelvis_z_m"] + [f"q{i+1}" for i in range(10)])
+                    "tilt_deg", "spray_angle_deg", "pitch_deg", "yaw_deg", "dir",
+                    "ik_ok", "pelvis_z_m"] + [f"q{i+1}" for i in range(10)])
         for i in range(len(u_w)):
             w.writerow([i, zone_w[i], kind_w[i], cls_w[i], zone_w[i], int(perp_ok[i]),
                         f"{u_w[i]:.4f}", f"{h_w[i]:.4f}",
                         f"{wri_xyz[i,0]:.4f}", f"{wri_xyz[i,1]:.4f}", f"{wri_xyz[i,2]:.4f}",
                         f"{d_star[i,0]:.4f}", f"{d_star[i,1]:.4f}", f"{d_star[i,2]:.4f}",
-                        f"{tilt_deg[i]:.2f}", int(conv[i]), f"{pz_ik[i]:.3f}"] +
+                        f"{tilt_deg[i]:.2f}", f"{spray_angle_w[i]:.2f}",
+                        f"{pitch_deg_w[i]:.2f}", f"{yaw_deg_w[i]:+.2f}",
+                        int(_dir_w[i]), int(conv[i]), f"{pz_ik[i]:.3f}"] +
                        [f"{v:.4f}" for v in q_ik[i]])
     def write_traj_ply(path):
         n = len(u_w)
@@ -1384,6 +2036,9 @@ def main():
                         wall_u=u_w, wall_h=h_w, wall_xyz=wall_xyz, kind=kind_w, cls=cls_w,
                         zone=zone_w, rob_xyz=wri_xyz, rob_y_r=y_r, rob_z=z_r, perp=perp_ok,
                         mode=zone_w, axis=d_star, tilt=tilt_deg,
+                        spray_angle=spray_angle_w, pitch_deg=pitch_deg_w,
+                        yaw_deg=yaw_deg_w, dir=_dir_w,
+                        t3_angled=bool(_T3_ANGLED), gun_yaw_cmd_deg=float(_T3_GUN_YAW),
                         ik_ok=conv, ik_strict=conv_strict, q=q_ik,
                         pelvis=pz_ik, tilt_ach=90.0 - ang_wall, angle_wall=ang_wall,
                         wall_pts_sec=sec["points"], wall_lab=sec["label"],
@@ -1397,8 +2052,34 @@ def main():
                             dtype=[("h", "f8"), ("z_w", "f8"),
                                    ("angle_deg", "i4"), ("dir", "i4"),
                                    ("zone", "U8"), ("u_lo", "f8"), ("u_hi", "f8")]))
+    _pel_lo, _pel_hi = PELVIS_RANGE["stand"]
+    # 天工3 的腕平面随站位变(0.70m -> 0.26/0.30/0.34), 不能写死 G1 的 0.46/0.50/0.54
+    _pb_lo, _pb_hi = ((D_ROBOT - 0.44, D_ROBOT - 0.36)
+                      if _ROBOT_ID == "tiangong3" else _PLANE_BAND)
+    _plane_txt = f"{_pb_lo:.2f}/{0.5 * (_pb_lo + _pb_hi):.2f}/{_pb_hi:.2f}"
+    _wrp_deg = float(np.degrees(_WRP if _WRP > 0 else 0.0872665))
+    if _ROBOT_ID == "tiangong3":
+        if _T3_ANGLED:
+            _ang_set_txt = (f"{{{','.join(str(a) for a in _T3_SPRAY_ANGLES)}}}°"
+                            f" + 偏航 {_T3_GUN_YAW:+.1f}°(绕墙面法向)")
+            _min_ang_meta = 60.0
+            _quality_head = ("天工3 斜喷: 行角 θ 为枪轴与墙面夹角, 偏航 ψ 绕墙面法向; "
+                             "连接段角度线性插值; 关节解FK实测夹角")
+        else:
+            _ang_set_txt = "90°(纯垂直)"
+            _min_ang_meta = 88.0
+            _quality_head = "纯垂直: 连接段/走线点全程枪轴沿墙法向(FK 容差 2°); 关节解FK实测夹角"
+    else:
+        _ang_set_txt = "{90,80,70,60}°"
+        _min_ang_meta = 60.0
+        _quality_head = ("连接段角度在两行角之间线性插值(仍纯俯仰, ≤30°); "
+                         "关节解FK实测夹角")
+    _quality_ok_txt = (f"全部>={_min_ang_meta:.0f}°" if angle_rule_ok else "存在违规")
+    _h_min_meta = (float(min(hs_seq)) if _ROBOT_ID == "tiangong3"
+                   else float(H_MIN_SPRAY_MIN))
     traj_meta = dict(
-        arm=ARM, waist_yaw_range_deg=YAW, d_robot_nominal=D_ROBOT, d_wrist=D_WRIST,
+        arm=ARM, waist_yaw_range_deg=float(np.degrees(_WYAW_MAX)),
+        d_robot_nominal=D_ROBOT, d_wrist=D_WRIST,
         gun_len=GUN_LEN, u_robot=u_robot, pitch=PITCH, point_spacing=POINT_SPACING,
         stroke_u=list(STROKE_U),
         uniform_stroke_u=[float(u_lo), float(u_hi)],
@@ -1409,16 +2090,22 @@ def main():
                     for rp in row_params],
         posture=POSTURE,
         stroke_dir=STROKE_DIR,
+        t3_angled=bool(_T3_ANGLED),
+        joint_safe_rad=float(_JOINT_SAFE),
+        spray_angles_deg=(list(_T3_SPRAY_ANGLES) if _T3_ANGLED else [90]),
+        gun_yaw_deg=float(_T3_GUN_YAW),
+        per_point_angle=dict(spray_angle="spray_angle", pitch="pitch_deg",
+                             yaw="yaw_deg", dir="dir", in_npz="trajectory.npz"),
         **({"columns": [round(c, 3) for c in cols_u],
             "col_pitch": round(float(_pc), 4)} if STROKE_DIR == "vertical" else {}),
         **({"crouch_top": float(CROUCH_TOP)} if CROUCH_TOP else {}),
         h_min_row=float(min(hs_seq)), h_top=float(H_TOP),
         z_bot=float(Z_BOT_C if DUAL else Z_BOT),
-        h_min_sprayed=float(H_MIN_SPRAY_MIN),
+        h_min_sprayed=_h_min_meta,
         Y_LO=Y_LO, Y_HI=Y_HI,
         tilt_max_deg=TILT_MAX, tilt_max_actual=float(tilt_deg.max()),
         row_angle_hist=ang_rows,
-        angle_rule_deg=[60.0, 90.0],
+        angle_rule_deg=[_min_ang_meta, 90.0],
         angle_achieved_deg=[float(ang_wall.min()), float(ang_wall.max())],
         angle_rule_ok=angle_rule_ok,
         stroke_geom_ok=bool(wrist_horiz_ok),          # 竖直:列u极差=0&横向分量0 / 水平:行z极差0
@@ -1431,6 +2118,11 @@ def main():
         stroke_ik_fail=int((~conv)[kind_w == "stroke"].sum()),
         band_width=round(float(u_hi - u_lo), 3) if u_hi else None,
         q_contig_max=q_contig_max,
+        joint_margin_min=_jm_min,
+        joint_margin_p05=float(np.percentile(_jm, 5)),
+        joint_limit_points=_n_limit,
+        q_jumps_gt06=_n_jump,
+        jump_rows=_jump_rows,
         checks=dict(wrist_z_ptp_max=float(zptp_max), wrist_z_std_max=float(zstd_max),
                     row_angle_var_max=float(angvar_max),
                     cmd_lateral_max=float(lat_cmd), fk_lateral_max=float(lat_fk),
@@ -1449,27 +2141,34 @@ def main():
             **(dict(crouch_pelvis=list(PELVIS_RANGE["crouch"]),
                     zone_split_h=float(H_MIN_ROW),
                     crouch_rows=int(sum(1 for z in zone_rows if z == "crouch")),
-                    h_min_sprayed_stand=float(H_MIN_SPRAY))
+                    h_min_sprayed_stand=_h_min_meta)
                if DUAL else {})),
         notes=dict(
-            保证区="站姿单一模式(骨盆0.77~0.79m), 腰roll/pitch±0.0873(±5°)与步骤2一致; "
-                  "站位0.70~0.78m三腕平面(0.30/0.34/0.38)保证区(perp/tiltd/tiltu)求交",
-            等宽之字形=f"等宽+离散行角+腕心水平线联合求解: 行角θ∈{{90,80,70,60}}°(行常数,取最大档), "
-                      f"腕心每行走严格水平线 z_w=h+dir*0.40*tan(90°-θ) (dir=+1枪下倾/tiltd, "
-                      f"dir=-1枪上倾/tiltu, θ=90垂直/perp), y_r=u-u_robot 腕/墙同宽同步扫描, "
-                      f"指向纯俯仰(横向分量=0); 统一宽度W从0.70递减0.01(中心u_c=0.36, "
-                      f"clip[0.005,0.715], 两端内收0.02m), 首个使每行存在可行(θ,dir)的W="
+            保证区=(f"站姿单一模式(骨盆{_pel_lo:.2f}~{_pel_hi:.2f}m), "
+                  f"腰roll/pitch±{_wrp_deg:.0f}°与步骤2一致; "
+                  f"站位{D_ROBOT - 0.04:.2f}~{D_ROBOT + 0.04:.2f}m三腕平面"
+                  f"({_plane_txt})保证区(perp/tiltd/tiltu)求交"),
+            等宽之字形=f"等宽+离散行角+腕心水平线联合求解: 行角θ∈{_ang_set_txt}(行常数,取最大档), "
+                      f"腕心每行走严格水平线 "
+                      f"z_w=h+dir*{D_WRIST:.2f}*tan(90°-θ)*cos(偏航) "
+                      f"(dir=+1枪下倾/tiltd, dir=-1枪上倾/tiltu, θ=90垂直/perp), "
+                      f"y_r=u-u_robot-D_WRIST*tan(90°-θ)*sin(偏航) "
+                      f"(偏航腕心横移) 腕/墙同宽同步扫描, "
+                      f"指向=俯仰+偏航({_T3_GUN_YAW:+.1f}°); 统一宽度W从{_w0:.2f}递减0.01"
+                      f"(中心u_c={U_C:.3f}, clip[{STROKE_U[0]:.3f},{STROKE_U[1]:.3f}], "
+                      f"两端各内收0.04m), 首个使每行存在可行(θ,dir)的W="
                       f"{W:.2f}m -> 统一区间[{u_lo:.3f},{u_hi:.3f}]m; 行方向交替, 行端竖直U型连接",
-            喷涂质量="连接段角度在两行角之间线性插值(仍纯俯仰, ≤30°); "
-                     "关节解FK实测夹角"
+            喷涂质量=(f"{_quality_head}"
                      f"[{ang_wall.min():.1f},{ang_wall.max():.1f}]°"
-                     f"({'全部>=60°' if angle_rule_ok else '存在违规'}); "
+                     f"({_quality_ok_txt}); "
                      f"自检: 行内腕心z标准差max={zstd_max:.1e}(=0), "
-                     f"行实测夹角方差max={angvar_max:.2e}deg²(≈0), 指向横向分量=0; "
+                     f"行实测夹角方差max={angvar_max:.2e}deg²(≈0), "
+                     f"指向横向分量max={lat_cmd:.4f}(偏航构造值); "
                      f"IK严格档{int(conv_strict.sum())}/边缘档{int(conv_loose.sum())}/"
-                     f"失败{int((~conv).sum())}",
+                     f"失败{int((~conv).sum())}"),
             安全="机器人轨迹最低点>=0.15m"),
     )
+    _ph('IK+映射+自检')
     json.dump(traj_meta, open(os.path.join(OUT, "trajectory_meta.json"), "w", encoding="utf8"),
               ensure_ascii=False, indent=2)
 
@@ -1509,8 +2208,30 @@ def main():
                      ((kind_w == "stroke") & (zone_w == "crouch"), C_CR)):
             ax.plot(u_w[m], h_w[m], "o", ms=2.5, color=c, zorder=3)
     else:
-        ax.plot(u_w, h_w, "-", color=colors["green"], lw=2.2, zorder=3,
-                solid_capstyle="round", label="之字形喷涂走线(行距0.1m, 匀速)")
+        # 每行单独画: 整条路径用一条线串起来时, 行末到下一行首会被连成斜线,
+        # 看起来像"喷涂行不水平"(2026-10-27 用户反馈). 喷涂行实线, 换行连接虚线.
+        # 每行按喷涂角配色: 相邻的 60/70/80 行只差 1.6~2.6cm, 同色时会被看成
+        # 一条斜带; 分色后一眼能看出是几条独立水平行.
+        _ROW_COL = {60: "#1e9e6a", 70: "#e07b00", 80: "#1f7ac2", 90: "#6f7f8f"}
+        _st = np.where(kind_w == "stroke")[0]
+        _seen = set()
+        for _seg in np.split(_st, np.where(np.diff(_st) > 1)[0] + 1):
+            if len(_seg) == 0:
+                continue
+            _a = int(round(float(spray_angle_w[_seg[0]])))
+            _c = _ROW_COL.get(_a, colors["green"])
+            _lbl = (f"喷涂行 {_a}° · 行距0.1m" if _a not in _seen else None)
+            _seen.add(_a)
+            ax.plot(u_w[_seg], h_w[_seg], "-", color=_c, lw=2.2,
+                    zorder=3, solid_capstyle="round", label=_lbl)
+        _cn = np.where(kind_w != "stroke")[0]
+        _first = True
+        for _seg in np.split(_cn, np.where(np.diff(_cn) > 1)[0] + 1):
+            if len(_seg) == 0:
+                continue
+            ax.plot(u_w[_seg], h_w[_seg], "--", color="#8a8a8a", lw=1.2,
+                    zorder=3, label=("换行连接（非喷）" if _first else None))
+            _first = False
         ax.plot(u_w[kind_w == "stroke"], h_w[kind_w == "stroke"], "o", ms=2.5,
                 color=colors["green"], zorder=3)
     for oi, o in enumerate(plot_boxes):
@@ -1522,18 +2243,26 @@ def main():
                                    o["h"][1] - o["h"][0], fill=False,
                                    ec="#e07b00" if CLOUD_PLOT else "#999999",
                                    ls="-" if CLOUD_PLOT else "--", lw=1.4, zorder=4,
-                                   label=("点云检出障碍" if CLOUD_PLOT else "障碍范围(信息标注)")
+                                   label=("点云检出障碍" if CLOUD_PLOT else "障碍范围 · 信息标注")
                                    if oi == 0 else None))
     ax.axvspan(u_lo, u_hi, color="#1f7ac2", alpha=0.07,
-               label=(f"首站条带u区间 [{u_lo:.2f},{u_hi:.2f}]m (多工位第1站)" if _MULTI else
-                      (f"两带统一u区间 [{u_lo:.2f},{u_hi:.2f}]m (站/蹲对齐)" if DUAL
-                       else f"统一u区间 [{u_lo:.2f},{u_hi:.2f}]m (等宽完整之字形)")))
-    ax.axhline(H_MIN_SPRAY_MIN, color="darkred", ls=":", lw=1.6)
+               label=(f"首站条带u区间 [{u_lo:.2f},{u_hi:.2f}]m · 多工位第1站" if _MULTI else
+                      (f"两带统一u区间 [{u_lo:.2f},{u_hi:.2f}]m · 站/蹲对齐" if DUAL
+                       else f"统一u区间 [{u_lo:.2f},{u_hi:.2f}]m · 等宽完整之字形")))
+    # 天工3 纯垂直: 没有 60° 倾角约束, 标注实际最低行(0.85m)而不是理论 0.70m
+    if _ROBOT_ID == "tiangong3":
+        _hmin_line = float(min(hs_seq))
+        _hmin_txt = (f"可喷最低行 {_hmin_line:.2f}m" if _T3_ANGLED
+                     else f"纯垂直最低行 {_hmin_line:.2f}m")
+    else:
+        _hmin_line = H_MIN_SPRAY_MIN
+        _hmin_txt = (f"可喷下限 {H_MIN_SPRAY_MIN:.2f}m"
+                     + ("" if _MULTI else " (与墙面夹角>=60°约束)"))
+    ax.axhline(_hmin_line, color="darkred", ls=":", lw=1.6)
     # 多工位窄视野: 右下角是图例区, 长注释放左边并去括号尾巴, 避免文字压图例
-    ax.text(u_lo + 0.03 if _MULTI else (u_lo + u_hi) / 2, H_MIN_SPRAY_MIN - 0.035,
-            f"可喷下限 {H_MIN_SPRAY_MIN:.2f}m"
-            + ("" if _MULTI else " (与墙面夹角>=60°约束)"),
-            color="darkred", fontsize=10, ha="left" if _MULTI else "center")
+    ax.text(u_lo + 0.03 if _MULTI else (u_lo + u_hi) / 2, _hmin_line - 0.035,
+            _hmin_txt, color="darkred", fontsize=10,
+            ha="left" if _MULTI else "center")
     if _MULTI:
         # 多工位首站图: 视野聚焦首站条带±0.30m —— 点云背景/障碍/标题参数与
         # 走线一致对齐, 整墙全景见 14 的 fig_multi_station.png
@@ -1552,20 +2281,32 @@ def main():
         ax.text(0.731, 0.72, "加强筋(右边界)", rotation=90, va="center",
                 color="darkorange", fontsize=13, weight="bold")
         ax.set_xlim(-0.07, 0.90)
-        ax.set_ylim(-0.07, max(1.60, pts[:, 1].max() + 0.15))  # t3 顶行/顶延伸到1.9+: 动态+大边距, 不截不贴边
+        # 斜喷会把行高顶到 1.95m / 腕心 z 到 1.75m: y 轴必须按轨迹联合范围取,
+        # 只按 1.60 或点云高度会把最上面的 1.85/1.95 行整段截掉(2026-10-27 实测)
+        ax.set_ylim(-0.07, max(1.60, pts[:, 1].max() + 0.15,
+                               float(h_w.max()) + 0.12, float(z_r.max()) + 0.12))
     ax.set_aspect("equal")
     ax.set_xlabel("u 沿墙向右 (m)"); ax.set_ylabel("h 距地高度 (m)")
+    _ang_txt = ((f"行角{'/'.join(str(a) for a in sorted(_T3_SPRAY_ANGLES, reverse=True))}°"
+                 f"(90优先)+偏航{_T3_GUN_YAW:+.0f}°") if _T3_ANGLED
+                else "纯垂直90°") if _ROBOT_ID == "tiangong3" else "夹角60°~90°"
     if _MULTI:
-        # 窄幅(8in)下长标题会溢出画布: 折两行
-        ax.set_title(f"G1 墙面之字形喷涂轨迹 (多工位首站条带, 整墙全景见多工位规划图)\n"
-                     f"站+蹲双姿态, 行距{PITCH}m, {min(hs_seq):.2f}→{H_TOP:.2f}m, "
-                     f"首站条带u区间[{u_lo:.2f},{u_hi:.2f}], 夹角60°~90°")
+        # 窄幅(8in)下长标题会溢出画布: 折两行; 标题不带括号(用户 2026-10-22 要求)
+        ax.set_title(f"{_ROBOT_LABEL} 墙面之字形喷涂轨迹 · 多工位首站条带\n"
+                     f"站+蹲双姿态, 行距{PITCH}m, 墙面行高 "
+                     f"{float(h_w.min()):.2f}→{float(h_w.max()):.2f}m "
+                     f"(腕心z {float(z_r.min()):.2f}→{float(z_r.max()):.2f}m), "
+                     f"首站条带u区间[{u_lo:.2f},{u_hi:.2f}], {_ang_txt}")
     else:
-        ax.set_title(f"G1 墙面之字形喷涂轨迹 ({'站+蹲双姿态' if DUAL else '站姿'}, "
-                     f"行距{PITCH}m, {min(hs_seq):.2f}→{H_TOP:.2f}m, "
-                     f"统一u区间[{u_lo:.2f},{u_hi:.2f}], 夹角60°~90°)")
+        ax.set_title(f"{_ROBOT_LABEL} 墙面之字形喷涂轨迹 · "
+                     f"{'站+蹲双姿态' if DUAL else '站姿'}\n"
+                     f"行距{PITCH}m, 墙面行高 {float(h_w.min()):.2f}→"
+                     f"{float(h_w.max()):.2f}m "
+                     f"(腕心z {float(z_r.min()):.2f}→{float(z_r.max()):.2f}m), "
+                     f"统一u区间[{u_lo:.2f},{u_hi:.2f}], {_ang_txt}")
     ax.legend(loc="lower right", markerscale=4, fontsize=9); ax.grid(alpha=0.25)
     plt.tight_layout(); plt.savefig(os.path.join(OUT, "fig_wall_path_2d.png"), dpi=130); plt.close()
+    _ph('图1 墙走线')
 
     # ---------------- 2D 图2: 机器人轨迹 + 指向 ----------------
     u_rob = u_robot + y_r      # 腕心在墙面坐标系中的横向位置
@@ -1575,7 +2316,7 @@ def main():
     else:
         m = lab == 1
         ax.scatter(pts[m, 0], pts[m, 1], s=1.0, c="#e8f2e8", zorder=0)
-    ax.scatter(u_w[::4], h_w[::4], s=2.5, c="#aaaaaa", zorder=1, label="墙面轨迹点(对应参考)")
+    ax.scatter(u_w[::4], h_w[::4], s=2.5, c="#aaaaaa", zorder=1, label="墙面轨迹点 · 对应参考")
     if DUAL:
         # V2: 腕心走线同口径站/蹲分色
         C_ST, C_CR, C_TR = "#1f7ac2", "#1e9e6a", "#8a8a8a"
@@ -1589,11 +2330,37 @@ def main():
         ax.plot(u_rob[m_tr], z_r[m_tr], "--", color=C_TR, lw=1.5, zorder=3,
                 label="回零位过渡段")
     else:
-        ax.plot(u_rob, z_r, "-", color=colors["green"], lw=2.0, zorder=3,
-                solid_capstyle="round", label="机器人腕心走线(距墙0.40m)")
+        # 同图1: 行单独画水平线, 换行连接单独画灰色虚线, 避免把连接段误看成
+        # "不水平的喷涂行"; 斜喷行的腕心横移只体现在连接段的少量斜度上.
+        # 相邻的 60/70/80 行只差 1.6~2.6cm, 按角度分色后才能看出是独立水平行.
+        _ROW_COL = {60: "#1e9e6a", 70: "#e07b00", 80: "#1f7ac2", 90: "#6f7f8f"}
+        _st = np.where(kind_w == "stroke")[0]
+        _seen = set()
+        for _seg in np.split(_st, np.where(np.diff(_st) > 1)[0] + 1):
+            if len(_seg) == 0:
+                continue
+            _a = int(round(float(spray_angle_w[_seg[0]])))
+            _c = _ROW_COL.get(_a, colors["green"])
+            _lbl = (f"腕心行 {_a}° · 距墙{D_WRIST:.2f}m" if _a not in _seen else None)
+            _seen.add(_a)
+            ax.plot(u_w[_seg], z_r[_seg], "-", color=_c, lw=2.0,
+                    zorder=3, solid_capstyle="round", label=_lbl)
+        _cn = np.where(kind_w != "stroke")[0]
+        _first = True
+        for _seg in np.split(_cn, np.where(np.diff(_cn) > 1)[0] + 1):
+            if len(_seg) == 0:
+                continue
+            ax.plot(u_w[_seg], z_r[_seg], "--", color="#8a8a8a", lw=1.2,
+                    zorder=3, label=("换行连接（非喷）" if _first else None))
+            _first = False
     idx = np.linspace(0, len(u_w) - 1, 150).astype(int)
     for i in idx:
         if not conv[i]:
+            continue
+        # 斜喷行腕心 z 与墙点 h 本身就有 D*tan(90-θ) 的偏移, 画对应线会变成
+        # 一片斜线, 看起来像"轨迹不水平"(2026-10-27 用户反馈). 只在 90° 行画
+        # 近垂直的对应线; 斜喷行的偏移由 2D 图标题/行参数说明.
+        if spray_angle_w[i] < 89.5:
             continue
         ax.plot([u_rob[i], u_w[i]], [z_r[i], h_w[i]], "-",
                 color=SINGLE, lw=0.6, alpha=0.45, zorder=2)
@@ -1603,27 +2370,34 @@ def main():
     ax.text(_tx if _MULTI else 0.60, Z_MIN_ROBOT + 0.008,
             "机器人轨迹安全下限 0.15m", color="r", fontsize=9,
             ha="center" if _MULTI else "left")
-    ax.axhline(H_MIN_SPRAY_MIN, color="darkred", ls=":", lw=1.6)
-    ax.text(_tx if _MULTI else 0.62, H_MIN_SPRAY_MIN - 0.035,
-            f"可喷下限 {H_MIN_SPRAY_MIN:.2f}m (夹角>=60°)",
-            color="darkred", fontsize=9, ha="center")
-    ax.axhspan(0.755, 0.775, color="orchid", alpha=0.25)
-    ax.text(_tx if _MULTI else 0.60, 0.785, "站姿骨盆 0.77m", fontsize=8, color="purple",
+    ax.axhline(_hmin_line, color="darkred", ls=":", lw=1.6)
+    ax.text(_tx if _MULTI else 0.62, _hmin_line - 0.035,
+            _hmin_txt, color="darkred", fontsize=9, ha="center")
+    _pel_mid = 0.5 * (_pel_lo + _pel_hi)
+    ax.axhspan(_pel_mid - 0.01, _pel_mid + 0.01, color="orchid", alpha=0.25)
+    ax.text(_tx if _MULTI else 0.60, _pel_mid + 0.005,
+            f"站姿骨盆 {_pel_lo:.2f}~{_pel_hi:.2f}m", fontsize=8, color="purple",
             ha="center" if _MULTI else "left")
     if DUAL:
-        ax.axhspan(0.60, 0.70, color="orchid", alpha=0.18)
-        ax.text(_tx if _MULTI else 0.60, 0.585, "蹲姿骨盆带 0.60~0.70m (导出参考0.63)",
+        _clo, _chi = PELVIS_RANGE["crouch"]
+        ax.axhspan(_clo, _chi, color="orchid", alpha=0.18)
+        ax.text(_tx if _MULTI else 0.60, _clo - 0.015,
+                f"蹲姿骨盆带 {_clo:.2f}~{_chi:.2f}m",
                 fontsize=8, color="purple", ha="center" if _MULTI else "left")
     ax.axvline(u_lo, color="#1f7ac2", ls="--", lw=1.2)
     ax.axvline(u_hi, color="#1f7ac2", ls="--", lw=1.2)
     if _MULTI:
-        ax.annotate("首站等宽之字形(腕心, 全景见多工位规划图)",
+        ax.annotate("首站等宽之字形 · 腕心水平线 · 全景见多工位规划图",
                     xy=(0.5 * (u_lo + u_hi), 1.25), xytext=(0.03, 0.97),
                     textcoords="axes fraction", fontsize=11,
                     color="darkred", weight="bold",
                     arrowprops=dict(arrowstyle="->", color="darkred"))
     else:
-        ax.annotate("等宽完整之字形(腕心水平线,行角离散{90,80,70,60}°)",
+        _ann = (("等宽完整之字形 · 腕心水平线 · 行角90/80/70/60°·90优先"
+                 if _T3_ANGLED else "等宽完整之字形 · 腕心水平线 · 行角90°纯垂直")
+                if _ROBOT_ID == "tiangong3"
+                else "等宽完整之字形 · 腕心水平线 · 行角离散90/80/70/60°")
+        ax.annotate(_ann,
                     xy=(0.5 * (u_lo + u_hi), 1.25), xytext=(0.02, 1.52), fontsize=11,
                     color="darkred", weight="bold",
                     arrowprops=dict(arrowstyle="->", color="darkred"))
@@ -1637,20 +2411,31 @@ def main():
                     max(pts[:, 1].max(), z_r.max()) + 0.15)   # 联合范围: 轨迹不被点云范围截断
     else:
         ax.set_xlim(-0.10, 0.90)
-        ax.set_ylim(-0.07, max(1.60, pts[:, 1].max() + 0.15))  # t3 顶行/顶延伸到1.9+: 动态+大边距, 不截不贴边
+        ax.set_ylim(-0.07, max(1.60, pts[:, 1].max() + 0.15,
+                               float(z_r.max()) + 0.12, float(h_w.max()) + 0.12))
     ax.set_aspect("equal")
-    ax.set_xlabel("u 沿墙向右 (m)  (腕心每行走水平线, 行角离散{90,80,70,60}°, 指向纯俯仰)")
-    ax.set_ylabel("z 高度 (m)")
+    _ang_lbl = (("行角90/80/70/60°·90优先·偏航%+.0f°" % _T3_GUN_YAW) if _T3_ANGLED
+                else "行角90°纯垂直") if _ROBOT_ID == "tiangong3" \
+        else "行角{90,80,70,60}°"
+    _pt_lbl = "指向=俯仰+偏航" if _T3_ANGLED else "指向纯俯仰"
+    ax.set_xlabel("u 沿墙向右 (m) · 墙面喷涂点 u（纵轴为腕心 z）· " + _ang_lbl + " · " + _pt_lbl)
+    ax.set_ylabel("腕心 z (m)")
     if _MULTI:
-        ax.set_title(f"G1 机器人(腕心,距墙0.40m) 多工位首站之字形"
-                     f"(首站条带u区间[{u_lo:.2f},{u_hi:.2f}])\n"
-                     f"站+蹲双姿态(先站后蹲), 站位离墙0.70~0.78m")
+        ax.set_title(f"{_ROBOT_LABEL} 机器人腕心距墙{D_WRIST:.2f}m · 多工位首站之字形\n"
+                     f"腕心z {float(z_r.min()):.2f}→{float(z_r.max()):.2f}m "
+                     f"(墙面行高 {float(h_w.min()):.2f}→{float(h_w.max()):.2f}m), "
+                     f"首站条带u区间[{u_lo:.2f},{u_hi:.2f}], 站+蹲双姿态先站后蹲, "
+                     f"站位离墙{D_ROBOT - 0.04:.2f}~{D_ROBOT + 0.04:.2f}m")
     else:
-        ax.set_title(f"G1 机器人(腕心,距墙0.40m)等宽完整之字形(统一u区间"
-                     f"[{u_lo:.2f},{u_hi:.2f}]) — "
-                     f"{'站+蹲双姿态(先站后蹲)' if DUAL else '站姿'}, 站位离墙0.70~0.78m")
+        ax.set_title(f"{_ROBOT_LABEL} 机器人腕心距墙{D_WRIST:.2f}m · 等宽完整之字形\n"
+                     f"腕心z {float(z_r.min()):.2f}→{float(z_r.max()):.2f}m "
+                     f"(墙面行高 {float(h_w.min()):.2f}→{float(h_w.max()):.2f}m), "
+                     f"统一u区间[{u_lo:.2f},{u_hi:.2f}], "
+                     f"{'站+蹲双姿态先站后蹲' if DUAL else '站姿'}, "
+                     f"站位离墙{D_ROBOT - 0.04:.2f}~{D_ROBOT + 0.04:.2f}m")
     ax.legend(loc="lower left", markerscale=4, fontsize=9); ax.grid(alpha=0.25)
     plt.tight_layout(); plt.savefig(os.path.join(OUT, "fig_robot_path_2d.png"), dpi=130)
+    _ph('图2 机器人轨迹')
     plt.close()
     print("[预览] fig_wall_path_2d.png / fig_robot_path_2d.png")
 

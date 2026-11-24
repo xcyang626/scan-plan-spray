@@ -153,6 +153,8 @@ class SprayController:
         self.yaw_hold = yaw_hold and not gait
         self.srv = ArmTaskServo()
         self.tgt_P = self.tgt_A = self.tgt_H = None   # 动作帧规划世界系目标(预算)
+        self.base_y_plan = None                # 该动作的规划站位 y(u0+u_robot)
+        self.base_y_ref = None                 # 首站规划站位(相对基准)
         self._fall_z = 0.35                            # 摔倒阈值(_prep_targets 按动作自适应)
         self.playing = False
         self.t_play0 = None
@@ -189,6 +191,7 @@ class SprayController:
         self.walk_y0 = 0.0
         self.walk_done = 0.0
         self.walk_list = []                # 多工位逐站步距(空=统一 walk_dy)
+        self.motion_list = []              # V5 逐站动作(空=单一动作重放, 旧模式)
         self.band = None                   # [u0,u1] 本站在墙面上的带宽范围(状态回显)
         self.path_log = []                 # [t, x, y] 骨盆轨迹 0.2s 采样(页面俯视图)
         self._path_t = 0.0
@@ -208,10 +211,36 @@ class SprayController:
                                .get("d_robot_nominal", wall_x))
             except Exception:
                 pass
+        # 规划站位 y(=u0 + u_robot): 多工位左移后伺服目标必须跟着走, 否则伺服
+        # 把枪往回拉(2026-10-21: 横向误差随累计左移 0.005 -> -0.270m)。
+        # 用**相对首站**的站位差: 仿真底座起点 y=0, 墙 u 原点在墙左端, 两者差
+        # 一个首站站位; 取相对量后 目标与底座同基准, 站间左移自然抵消。
+        # (直接摆底座到规划站位会激起策略的偏航振荡 ±15°, 反而更糟)
+        self.base_y_plan = self._plan_base_y(self._motion_path)
+        _dy = 0.0
+        if self.base_y_plan is not None and self.base_y_ref is not None:
+            _dy = self.base_y_plan - self.base_y_ref
         self.tgt_P, self.tgt_A, self.tgt_H = precompute_motion_targets(
-            self.motion, wall_x=wall_x)
+            self.motion, wall_x=wall_x, base_y=_dy)
         # 摔倒阈值动作感知: 深蹲动作(骨盆参考最低 0.36)下固定 0.35 只剩 9mm 余量会误报
         self._fall_z = min(0.35, float(self.motion[:, 2].min()) - 0.08)
+
+    def _plan_base_y(self, motion_path):
+        """动作所属 run 的规划站位世界 y(= cfg.u0 + trajectory_meta.u_robot).
+
+        墙 u 坐标 = 世界 y − u0; 底座站位 = u0 + u_robot。缺任一项 -> None
+        (调用方退回旧的"底座在原点"口径, 行为与旧版一致)。"""
+        try:
+            _d = os.path.dirname(os.path.dirname(os.path.dirname(motion_path)))
+            _u0 = 0.0
+            _cp = os.path.join(_d, "cfg.json")
+            if os.path.exists(_cp):
+                _u0 = float(json.load(open(_cp, encoding="utf8")).get("u0") or 0.0)
+            _ur = float(json.load(open(os.path.join(_d, "trajectory_meta.json"),
+                                      encoding="utf8")).get("u_robot") or 0.0)
+            return _u0 + _ur
+        except Exception:
+            return None
 
     def _q10_offset(self):
         """任务伺服补偿量(未播放/未启用时为 0): 快环 dq + 慢环下垂微调 dq_slow."""
@@ -464,13 +493,22 @@ class SprayController:
     def _start_next_station(self):
         self.station_idx += 1
         self.pz_min, self.pz_err_max, self.fallen = 9.9, 0.0, False
+        # V5 逐站贴合: 每站有自己的动作(条带宽不同) —— 到站换装对应动作再播
+        if self.motion_list and self.station_idx - 1 < len(self.motion_list):
+            _mp = self.motion_list[self.station_idx - 1]
+            if _mp != self._motion_path:
+                self.motion = load_motion(_mp)
+                self._motion_path = _mp
+                self._prep_targets()
+                print(f"[spray] 工位{self.station_idx} 换装该站动作 "
+                      f"({len(self.motion)} 帧, {_mp})", flush=True)
         self.srv.reset()
         self.log = []
         self._start_play()          # 从当前实测姿态渐变到动作首帧
         self.mphase = "idle"
         self._after_settle = None
         print(f"[spray] ━━ 工位{self.station_idx}/{self.stations_total} 开始喷涂 "
-              f"(同一动作, 基座已平移)", flush=True)
+              f"(该站自己的动作, 基座已平移)", flush=True)
         write_status(phase="playing", **self._mission_kw())
 
     def _finish_station(self, imp):
@@ -533,6 +571,16 @@ class SprayController:
                             self.walk_list = []
                         if len(self.walk_list) < self.stations_total - 1:
                             self.walk_list = []      # 长度不符按旧单值通道走
+                        # V5 逐站动作: motion_list 与站数一致才启用(缺文件/长度
+                        # 不符回退单一动作, 与旧触发完全兼容)
+                        _ml = info.get("motion_list") or []
+                        try:
+                            self.motion_list = [str(v) for v in _ml
+                                                if os.path.exists(str(v))]
+                        except (TypeError, ValueError):
+                            self.motion_list = []
+                        if len(self.motion_list) != self.stations_total:
+                            self.motion_list = []
                         _dy = float(info.get("walk_dy", self.walk_dy) or self.walk_dy)
                         self.walk_dy = _dy if np.isfinite(_dy) and _dy > 0.05 else self.walk_dy
                         if self.walk_list:
@@ -546,6 +594,9 @@ class SprayController:
                         self._trig_fp = raw          # 消费指纹
                         self._motion_path = mp
                         self.pz_min, self.pz_err_max, self.fallen = 9.9, 0.0, False
+                        # 首站站位作相对基准: 各站伺服目标 = 规划站位 - 首站站位
+                        if self.base_y_ref is None:
+                            self.base_y_ref = self._plan_base_y(mp)
                         self._prep_targets()
                         self.srv.reset()
                         if (self.motion[:, 2].min() < 0.72 and self.legs == "policy"
@@ -600,10 +651,13 @@ class SprayController:
                 # 骨盆轨迹采样(0.2s; 页面俯视图数据)
                 if step_start - self._path_t >= 0.2:
                     self._path_t = step_start
+                    # y 记**墙 u 坐标**(世界 y + 首站站位偏移): 页面俯视图把
+                    # 路径和条带画在同一根轴上, 不加偏移机器人会整体错位
                     self.path_log.append(
                         [round(step_start - self.t0, 2),
                          round(float(c.data.qpos[0]), 3),
-                         round(float(c.data.qpos[1]), 3)])
+                         round(float(c.data.qpos[1])
+                               + (self.base_y_ref or 0.0), 3)])
 
                 # 腿+腰 PD (RL 输出; 腰部被轨迹覆盖)
                 leg_tau = self._pd(

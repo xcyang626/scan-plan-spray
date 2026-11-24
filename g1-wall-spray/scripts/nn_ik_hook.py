@@ -38,11 +38,28 @@ def _rp_now():
         return _DEFAULT_RP
 
 
-def nn_ik(p_rel, d, robot="g1", pelvis=None, rp=None):
+def nn_ik(p_rel, d, robot="g1", pelvis=None, rp=None, prefer=None):
+    """prefer: None=按 d/z 自动选; "perp"=强制纯垂直旧模型(锚点/连续性用);
+    "angled"=强制斜喷模型(带宽门/角度可行性评估用). 两个模型都在时,
+    锚点用 perp 可保住旧的解支, 门用 angled 可覆盖 60/70/80 目标."""
     deg = os.environ.get("G1W_WAIST_DEG", "").strip()
     nn_dir = os.path.join(BASE, "station", "nn_ik")
-    # 优先级: 通用大模型(_all, 8维) -> 按腰限档(6维) -> 通用名(6维)
-    cand = [os.path.join(nn_dir, f"{robot}_all_nn_ik.npz")]
+    # 纯垂直(90°)行优先用按纯垂直训练的 perp 小模型: 它的解支与旧版规划一致,
+    # 能避免"斜喷模型在 90° 行把解带到另一支"造成的行内换支(2026-10-27 实测
+    # 0.95m 行出现 2.2rad 跳变). 高行(z>1.70)超出 perp 训练带, 仍用斜喷模型.
+    _pv = np.asarray(p_rel, float).ravel()
+    _dv = np.asarray(d, float).ravel()
+    _use_perp = (prefer == "perp") or (
+        prefer is None and abs(float(_dv[0])) > 0.995 and _pv.size >= 3
+        and float(_pv[2]) <= 1.70)
+    cand = []
+    if _use_perp:
+        cand.append(os.path.join(nn_dir,
+                                 f"{robot}_rp{deg}_perp_nn_ik.npz" if deg
+                                 else f"{robot}_perp_nn_ik.npz"))
+    # 常规模型作为兜底/斜喷首选: 通用大模型(_all,8维) -> 按腰限档(6维) -> 通用名.
+    # prefer="perp" 且 perp 文件存在时, 上面的 perp 排第一; 不存在则自然落到这里.
+    cand += [os.path.join(nn_dir, f"{robot}_all_nn_ik.npz")]
     if deg:
         cand.append(os.path.join(nn_dir, f"{robot}_rp{deg}_nn_ik.npz"))
     cand.append(os.path.join(nn_dir, f"{robot}_nn_ik.npz"))

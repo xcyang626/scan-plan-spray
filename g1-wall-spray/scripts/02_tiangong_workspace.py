@@ -9,7 +9,7 @@
   喷涂质量判据与 G1 **同口径**: 垂直=枪轴与法向≤15°, 倾斜=≤55°(占据网格再按
   30° 过滤); 倾角过滤在**样本分类阶段**就做, 不能只在网格里做(否则 perp 网格
   会把所有倾角样本都收进去, 系统性高估"垂直行"的可行范围).
-腰部 yaw 档位仍 ±30°/±60°(03 规划同口径); 输出键名与 02 一致(right_stand_y30...).
+腰部 yaw 档位 ±30°/±60°/±90°(03 规划同口径, 纯垂直 0.8m 覆盖需 y90); 输出键名与 02 一致(right_stand_y30...).
 
 输出: $G1W_OUT/tiangong_workspace.npz + fig_tiangong_workspace.png
       + tiangong_workspace_stats.json
@@ -36,9 +36,14 @@ WAIST, ARM_R, ARM_L, LEG_R = T3.WAIST, T3.ARM_R, T3.ARM_L, T3.LEG_R
 
 PELVIS_STAND = (T3.PELVIS_STAND_LO, T3.PELVIS_STAND_TOP)   # 站姿骨盆带(与 03 同源; 单一真源在 tiangong3_kinematics)
 SOLE_TO_ANKLE = T3.SOLE_TO_ANKLE
-X_PLANES = (0.46, 0.50, 0.54)            # 腕平面: 离墙 0.86/0.90/0.94m(标称0.90)
+# 腕平面: 由站位离墙距离决定(2026-10-22 可配置). 同事 CSV 的 TCP x≈0.343m 表明
+# 其站位约 0.70m(腕心 x=0.30), 比我们原来的 0.90m 近 0.2m —— 纯垂直覆盖的天花板
+# 主要由这个距离决定. 默认仍 0.90m, 控制台会按页面站位传 G1W_D_ROBOT.
+_D_ROBOT = float(os.environ.get("G1W_D_ROBOT", "0.90") or 0.90)
+X_PLANES = (round(_D_ROBOT - 0.44, 3), round(_D_ROBOT - 0.40, 3),
+            round(_D_ROBOT - 0.36, 3))   # 腕平面: 离墙 D_ROBOT-0.40m ±4cm
 PLANE_TOL = 0.03
-COS_PERP = np.cos(np.deg2rad(15))
+COS_PERP = np.cos(np.deg2rad(2))    # 纯垂直(2026-10-22): 枪轴与法向≤2°才算 perp 样本
 COS_TILT = np.cos(np.deg2rad(55))   # 倾斜采样上限(超集), 占据网格再按 TILT_GRID 过滤
 TILT_GRID = 30.0                    # 倾斜判据: 与墙面法向≤30° <=> 与墙面夹角≥60°(喷涂质量)
 AXIS_DOWN_Z = -0.02
@@ -80,11 +85,19 @@ def sample_workspace(arm, yaw_range, pelvis_range, n=4_000_000, seed=7, nq_sub=2
     q[:, 0] = np.clip(q[:, 0], yaw_range[0], yaw_range[1])
     pz = rng.uniform(pelvis_range[0], pelvis_range[1], n)
     p_end, R_end = fk_chain(chain, q, pz)
-    axis = R_end[:, :, 0]
+    # 喷雾轴(2026-10-29): 天工3 喷雾轴沿 wrist_roll 的 -z; 右手摆设手已删除,
+    # 改为 right_nozzle_joint "0 0.10 0" 的 10cm 固定喷嘴(喷嘴点=腕系 +y 10cm,
+    # 喷嘴轴=腕 -z). 旧版取 +x 是 G1 的枪轴约定, 在 T3 上会把"法向可达"算偏.
+    # 本工作区仍按腕心采样; 喷嘴点目标/零空间基线见 24_nozzle_nullspace.py.
+    axis = -R_end[:, :, 2]
     keep = axis[:, 0] > 0.2
     p_end, axis, pz, q = p_end[keep], axis[keep], pz[keep], q[keep]
     tilt = np.arccos(np.clip(axis[:, 0], -1, 1))
-    band = (p_end[:, 0] > 0.40) & (p_end[:, 0] < 0.62)
+    # qsub 种子带跟随腕平面(2026-10-22): 旧版硬编码 0.40~0.62 是 0.90m 站位的
+    # 平面, 站位改 0.70m 后(qsub x=0.30)一个种子都不在带内 —— 03 的门/训练
+    # 拿不到近邻种子。用 X_PLANES±平面容差, 站位无关。
+    band = ((p_end[:, 0] > X_PLANES[0] - PLANE_TOL)
+            & (p_end[:, 0] < X_PLANES[-1] + PLANE_TOL))
     nb = int(band.sum())
     sub_idx = (rng.choice(np.where(band)[0], size=nq_sub, replace=False)
                if nb > nq_sub else np.where(band)[0])
@@ -148,8 +161,8 @@ def main():
     # 也算进"蹲姿"网格, 而 03 只按 0.53~0.70 判可行 -> 网格系统性偏乐观.
     PELVIS_CROUCH = (crouch_lo, 0.70)
     print(f"[蹲姿采样范围] 骨盆 {PELVIS_CROUCH} (03 同口径 0.70 上限); 站姿 {PELVIS_STAND}")
-    print(f"[站位] 天工标称离墙 0.90m, 腕平面 x_w∈[{X_PLANES[0]},{X_PLANES[2]}] "
-          f"(站位保证带 0.86~0.94m)")
+    print(f"[站位] 天工标称离墙 {_D_ROBOT:.2f}m, 腕平面 x_w∈[{X_PLANES[0]},{X_PLANES[2]}] "
+          f"(允许站位 {_D_ROBOT - 0.04:.2f}~{_D_ROBOT + 0.04:.2f}m)")
 
     SLICE_BAND = (-0.40, 0.40)
     all_stats = {}
@@ -159,7 +172,7 @@ def main():
     def close(g):
         return ndimage.binary_closing(g, ST) if g.any() else g
 
-    for yaw_deg in (30, 60):
+    for yaw_deg in (30, 60, 90):
         YAW = (-np.deg2rad(yaw_deg), np.deg2rad(yaw_deg))
         for arm_name, arm in [("right", ARM_R), ("left", ARM_L)]:
             for mode, pr in [("stand", PELVIS_STAND), ("crouch", PELVIS_CROUCH)]:
@@ -199,14 +212,18 @@ def main():
     saved["ys"] = Y_CEN
     saved["zs"] = Z_CEN
     os.makedirs(OUT, exist_ok=True)
-    np.savez_compressed(os.path.join(OUT, "tiangong_workspace.npz"), **saved)
+    # 原子替换: 20 只按"文件存在"复用缓存, 中途 Ctrl-C/abort 不能留下半截 npz
+    _ws_path = os.path.join(OUT, "tiangong_workspace.npz")
+    _tmp_path = _ws_path + ".tmp.npz"
+    np.savez_compressed(_tmp_path, **saved)
+    os.replace(_tmp_path, _ws_path)
     with open(os.path.join(OUT, "tiangong_workspace_stats.json"), "w", encoding="utf8") as f:
         import json
         json.dump(all_stats, f, ensure_ascii=False, indent=2)
 
-    fig, axes = plt.subplots(2, 4, figsize=(22, 9))
+    fig, axes = plt.subplots(2, 6, figsize=(30, 9))
     ys, zs = Y_CEN, Z_CEN
-    for j, yaw_deg in enumerate((30, 60)):
+    for j, yaw_deg in enumerate((30, 60, 90)):
         for i, mode in enumerate(("stand", "crouch")):
             for k, arm_name in enumerate(("right", "left")):
                 ax = axes[i, j * 2 + k]

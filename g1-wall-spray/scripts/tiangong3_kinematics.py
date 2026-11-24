@@ -78,7 +78,13 @@ LEG_R = _chain(_root, ["hip_pitch_r_joint", "hip_roll_r_joint", "hip_yaw_r_joint
 LEG_L = _chain(_root, ["hip_pitch_l_joint", "hip_roll_l_joint", "hip_yaw_l_joint",
                        "knee_pitch_l_joint", "ankle_pitch_l_joint",
                        "ankle_roll_l_joint"])
-TCP_R = _f(_root.find("joint[@name='right_tcp_joint']/origin").get("xyz") or "0 0 0")
+# 右手摆设手已删除, 改为刚性固定的 10cm 喷嘴 (right_nozzle_joint).
+# 喷嘴点 = wrist_roll_r_link 系下的 NOZZLE_OFFSET; 喷雾轴 = 腕部工具轴 -z.
+NOZZLE_JOINT = "right_nozzle_joint"
+NOZZLE_OFFSET = _f(_root.find(f"joint[@name='{NOZZLE_JOINT}']/origin").get("xyz") or "0 0 0")
+NOZZLE_AXIS = (0.0, 0.0, -1.0)      # wrist_roll 系, 与 _TOOL_COL/_TOOL_SIGN 同口径
+# 兼容旧代码: 旧 TCP 字段现在指向喷嘴点(不再有 0.044 的 right_tcp_joint).
+TCP_R = NOZZLE_OFFSET
 
 # 腰 roll/pitch 限位收紧(与 G1 同思路: 稳定裕度), 由环境变量覆盖
 _WRP = float(os.environ.get("G1W_WAIST_RP", "0"))
@@ -360,12 +366,12 @@ if __name__ == "__main__":
         print(f"{nm}:")
         for row in tbl:
             print("   ", row)
-    print("TCP_R 平移:", TCP_R)
+    print("NOZZLE_OFFSET 平移:", NOZZLE_OFFSET, " 喷雾轴(wrist):", NOZZLE_AXIS)
     ps = pelvis_stand()
     dx, dz = d_wrist_nominal()
     print(f"\n站姿骨盆高度(直腿FK): {ps:.3f} m")
     print(f"肩前平举腕心: 前向 {dx:.3f} m, 高度 {dz:.3f} m (骨盆系)")
-    print(f"tcp 在腕roll系下: {TCP_R}")
+    print(f"喷嘴点在腕roll系下: {NOZZLE_OFFSET}, 喷雾轴: {NOZZLE_AXIS}")
     print(f"\n== 腿模型(真实URDF链) ==")
     print(f"站姿踝(骨盆系) x={LEG_X0:+.4f} y={LEG_Y0:+.4f} | 骨盆高上限 {LEG_PZ_MAX:.4f} m")
     for pz in (1.005, 1.0, 0.96, 0.9, 0.8, 0.7, 0.6, 0.55, 0.5, 0.48):

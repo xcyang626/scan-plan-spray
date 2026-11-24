@@ -1,0 +1,69 @@
+{
+ "csv": "station/t3_plans/plan_20261029_nozzle_ns_pz099_v12_u4/vendor_joint_trajectory.csv",
+ "points": 1317,
+ "dt_s": 0.36,
+ "duration_s": 166.854,
+ "t_wp_source": "trajectory.npz:t_wp",
+ "dt_min_max_s": [
+  0.02,
+  0.1429
+ ],
+ "joint_clamped": 0,
+ "joint_margin_min": 0.1,
+ "joint_limit_points": 0,
+ "q_jumps_gt06": 0,
+ "joint_min": [
+  -0.1595,
+  -0.0873,
+  -0.0873,
+  -2.517,
+  -1.3719,
+  -0.957,
+  -2.4482,
+  -2.1194,
+  0.2355,
+  -1.2265
+ ],
+ "joint_max": [
+  1.1591,
+  0.0873,
+  0.0873,
+  0.1753,
+  0.092,
+  1.8595,
+  -0.1296,
+  0.7443,
+  1.2265,
+  -0.0028
+ ],
+ "pelvis_m": [
+  0.99,
+  0.99
+ ],
+ "band_width_m": 0.7,
+ "band_u": [
+  0.105,
+  0.805
+ ],
+ "row_heights": [
+  0.95,
+  1.05,
+  1.15,
+  1.25,
+  1.35,
+  1.45,
+  1.55,
+  1.65
+ ],
+ "h_top": 1.6500000000000006,
+ "posture": "stand",
+ "ik_fail": 0,
+ "stroke_ik_fail": 0,
+ "ik_strict": 1317,
+ "tilt_max_deg": 0.0,
+ "row_angle_hist": {
+  "90°": 8
+ },
+ "waist_yaw_range_deg": 90.0,
+ "joint_safe_rad": 0.099483767
+}

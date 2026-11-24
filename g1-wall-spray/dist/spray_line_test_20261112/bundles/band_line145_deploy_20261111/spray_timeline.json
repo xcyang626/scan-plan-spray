@@ -1,0 +1,40 @@
+{
+ "plan": "/home/yang/桌面/scan-plan-spray/g1-wall-spray/station/t3_plans/plan_20261111_band_line145",
+ "duration_s": 13.314,
+ "time_base": "trajectory.npz:t_wp",
+ "line_start_s": 2.627,
+ "line_end_s": 9.314,
+ "off_lead_s": 0.15,
+ "on_lag_s": 0.0,
+ "n_rows": 1,
+ "rows": [
+  {
+   "row": 1,
+   "t_on": 2.689,
+   "t_off": 9.164,
+   "duration": 6.475
+  }
+ ],
+ "intervals": [
+  [
+   2.689,
+   9.164
+  ]
+ ],
+ "events": [
+  {
+   "t": 2.689,
+   "state": 1
+  },
+  {
+   "t": 9.164,
+   "state": 0
+  }
+ ],
+ "speed_mps": 0.08,
+ "sprayed_u": [
+  0.11,
+  0.628
+ ],
+ "sprayed_length_m": 0.518
+}

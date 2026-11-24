@@ -30,14 +30,16 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROBOT_CFG = {
     "g1":        dict(x=(0.30, 0.38), y=(-0.36, 0.36), z=(0.72, 1.28),
                       okp=(0.25, 0.42), pz=0.78, ws="g1_workspace.npz",
-                      d_robot=0.74, d_wrist=0.40),
-    "tiangong3": dict(x=(0.46, 0.54), y=(-0.45, 0.32), z=(0.30, 1.60),
-                      okp=(0.41, 0.59), pz=0.98, ws="tiangong_workspace.npz",
-                      d_robot=0.90, d_wrist=0.40,     # 天工3: 离墙0.90, 腕心离墙0.40 -> 腕平面x=0.50
-                      # 蹲带下限=腿几何下限; 站带上限用**腿几何上限**(旧值 1.005 是按
-                      # 脚高 0.075 估的直腿上限, 脚高改实测 0.0568 后真上限 0.9992,
-                      # 站带 1.005 已够不到 -> 采样全废)
-                      pb_bands=[(0.85, (0.53, 0.75)), (9.99, (0.96, 0.987))]),
+                      d_robot=0.74, d_wrist=0.40, yaw=60, phi=(-32.0, 32.0)),
+    # 天工3 斜喷(2026-10-27): 站位 0.70m -> 腕平面 x=0.30; 覆盖 90/80/70/60°
+    # 与绕法向 +10° 偏航, 以及 0.55~1.95m 行高对应的腕心 z 0.777~1.75m.
+    # 采样带按实际规划范围取; 纯垂直 phi=0 仍包含在范围内.
+    "tiangong3": dict(x=(0.26, 0.34), y=(-0.60, 0.30), z=(0.75, 1.80),
+                      okp=(0.26, 0.34), pz=0.98, ws="tiangong_workspace.npz",
+                      d_robot=0.70, d_wrist=0.40, yaw=90,
+                      phi=(-29.5, 29.5), gun_yaw=10.0,
+                      modes=("stand",),
+                      pb_bands=[(9.99, (0.96, 0.987))]),
 }
 
 
@@ -72,6 +74,10 @@ def load_plan03(robot="g1"):
     只有 0.40m), IK 每次都要把整条臂拽到别的构型, 数据 99% 被"跳支"过滤丢掉,
     训出来的模型完全不能用."""
     os.environ["G1W_ROBOT"] = robot
+    # 天工3 的 yaw 网格是 y90(同事覆盖到 ~84°); 不设的话 03 默认 JLO 只到 ±45°,
+    # 训练标签的腰 yaw 会被裁掉一半, 与实际规划分布不符。
+    if robot == "tiangong3":
+        os.environ.setdefault("G1W_WAIST_YAW_MAX", "90")
     spec = importlib.util.spec_from_file_location(
         "plan03", os.path.join(BASE, "scripts", "03_plan_trajectories.py"))
     m = importlib.util.module_from_spec(spec)
@@ -89,12 +95,18 @@ def gen_dataset(P03, n, rng, cfg):
         raise SystemExit(f"--n 必须 >= 1 (收到 {n})")
     with np.load(os.environ.get("G1W_WS", os.path.join(BASE, "output", cfg["ws"])),
                  allow_pickle=True) as ws:
-        qsub = np.concatenate([ws[f"right_{m}_y60_qsub"].astype(float)
-                               for m in ("stand", "crouch")], 0)      # (M,11)
-        endsub = np.concatenate([ws[f"right_{m}_y60_endsub"].astype(float)
-                                 for m in ("stand", "crouch")], 0)    # (M,4)
+        _modes = cfg.get("modes", ("stand", "crouch"))
+        _yaw = cfg.get("yaw", 60)
+        qsub = np.concatenate([ws[f"right_{m}_y{_yaw}_qsub"].astype(float)
+                               for m in _modes], 0)      # (M,11)
+        endsub = np.concatenate([ws[f"right_{m}_y{_yaw}_endsub"].astype(float)
+                                 for m in _modes], 0)    # (M,4)
     okp = (endsub[:, 0] > cfg["okp"][0]) & (endsub[:, 0] < cfg["okp"][1])   # 腕平面带内
     qsub, pos = qsub[okp], endsub[okp, :3]
+    if len(qsub) < 10:
+        raise SystemExit(f"[数据] 工作区 qsub 在腕平面带 {cfg['okp']} 内只有 "
+                         f"{len(qsub)} 个 —— 检查 G1W_WS 是否对应当前站位"
+                         f"(天工3 默认 0.70m -> x≈0.30)")
     tree = cKDTree(pos)
     pb_bands = cfg.get("pb_bands") or [(9.99, None)]
     # 每带的目标 z 区间 = (上一带 zmax, 本带 zmax) ∩ cfg["z"]
@@ -133,9 +145,14 @@ def gen_dataset(P03, n, rng, cfg):
         x = rng.uniform(*cfg["x"], n_seg)
         y = rng.uniform(*cfg["y"], n_seg)
         z = rng.uniform(*z_rng, n_seg)
-        phi = np.radians(rng.uniform(-32.0, 32.0, n_seg))
+        phi = np.radians(rng.uniform(*cfg.get("phi", (-32.0, 32.0)), n_seg))
+        _gy = np.radians(float(cfg.get("gun_yaw", 0.0)))
+        _dir = np.where(phi <= 0.0, 1.0, -1.0)
         p_star = np.column_stack([x, y, z])
-        d_star = np.column_stack([np.cos(phi), np.zeros(n_seg), np.sin(phi)])
+        # 与 03._dir_of 同口径: θ=90-|phi|, 偏航 ψ 绕墙面法向, x-z 投影角仍为 phi
+        d_star = np.column_stack([np.cos(phi),
+                                  -_dir * np.sin(phi) * np.sin(_gy),
+                                  np.sin(phi) * np.cos(_gy)])
         sp = np.lexsort((y, x, z))                # 空间排序(主键z): 沿高度连续爬升,
         p_star, d_star = p_star[sp], d_star[sp]   # 臂伸展连续变化 -> 单支流形更纯
         Q = np.zeros((n_seg, 10)); PZ = np.zeros(n_seg); OK = np.zeros(n_seg, bool)
@@ -262,8 +279,12 @@ def evaluate(P03, net, qm, qs, xm, xs, dev, cfg):
         print(f"[评估] trajectory.npz 不可用({e}), 跳过真实轨迹评估"); return None
     with np.load(os.environ.get("G1W_WS", os.path.join(BASE, "output", cfg["ws"])),
                  allow_pickle=True) as ws:
-        qsub = np.concatenate([ws[f"right_{m}_y60_qsub"].astype(float)
-                               for m in ("stand", "crouch")], 0)
+        # 天工3 纯垂直: pb_bands 只有站姿带, 且只取 stand 种子(混蹲姿种子会把
+        # DLS 拉到蹲支, 与 pb 冲突)。用 cfg["modes"] 区分。
+        _modes = cfg.get("modes", ("stand", "crouch"))
+        _yaw = cfg.get("yaw", 60)
+        qsub = np.concatenate([ws[f"right_{m}_y{_yaw}_qsub"].astype(float)
+                               for m in _modes], 0)
     res = {}
     pb_bands = cfg.get("pb_bands")          # dual 轨迹: 蹲/站段目标各用对应骨盆带评估
     q_nn = predict(net, np.column_stack([p_rel, d]), qm, qs, xm, xs, dev)

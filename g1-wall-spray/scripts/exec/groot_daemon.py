@@ -1028,10 +1028,12 @@ class Daemon:
 
     def start_relay(self, motion, walk_list, speed=1.0, walk_v=0.25,
                     settle_s=2.5, rate=50.0, blend_s=1.0, mjcf=None, band=None,
-                    walk_t0=0.8):
+                    walk_t0=0.8, motion_list=None):
         """多工位接力(实机): 每站 _do_stream(once) → 停稳 → SONIC 左移 walk_list[k]
         → 停稳 → 下一站; 全部完成 relay_done。行走后用 5557 实测上肢作下站
-        blend 起点(从实际姿态平滑进轨迹, 不从陈旧保持姿猛拉)。"""
+        blend 起点(从实际姿态平滑进轨迹, 不从陈旧保持姿猛拉)。
+        motion_list(V5 逐站贴合): 每站自己的动作文件, 长度与站数一致才启用;
+        缺省/不符回退单一动作重放(旧模式兼容)。"""
         if not os.path.exists(motion):
             return {"ok": False, "err": f"动作文件不存在: {motion}"}
         rate = float(rate)
@@ -1043,6 +1045,10 @@ class Daemon:
         wl = [float(v) for v in (walk_list or [])]
         if not wl or any(not (0.05 < d < 1.5) for d in wl):
             return {"ok": False, "err": f"步距列表异常(每段需 0.05~1.5m): {wl}"}
+        n = 1 + len(wl)
+        ml = [str(v) for v in (motion_list or []) if os.path.exists(str(v))]
+        if len(ml) != n:                    # 长度不符回退单一动作
+            ml = []
         busy = self._busy_guard()
         if busy:
             return busy
@@ -1052,17 +1058,17 @@ class Daemon:
         self.streaming = True
         self.relaying = True          # 覆盖两站之间的间隙(见 _busy_guard)
         self.holding = False
-        n = 1 + len(wl)
 
         def _th():
             try:
                 for k in range(1, n + 1):
                     if self.cancel_evt.is_set() or self._gen != gen:
                         break
+                    _mk = ml[k - 1] if ml else motion    # V5: 站 k 自己的动作
                     emit({"event": "relay_station", "station_idx": k,
                           "stations_total": n, "band": band,
                           "walk_dy_planned": (wl[k - 1] if k > 1 else wl[0])})
-                    self._do_stream(motion, rate, float(speed),
+                    self._do_stream(_mk, rate, float(speed),
                                     blend_s, mjcf, gen, once=True)
                     self.streaming = True           # _do_stream finally 会清, 接力续占
                     if self.cancel_evt.is_set() or self._gen != gen:
@@ -1222,7 +1228,8 @@ class Daemon:
                                     float(req.get("blend_s", 1.0)),
                                     req.get("mjcf"),
                                     req.get("band"),
-                                    float(req.get("walk_t0", 0.8)))
+                                    float(req.get("walk_t0", 0.8)),
+                                    req.get("motion_list"))
         return {"ok": False, "err": f"未知 cmd: {cmd}"}
 
 

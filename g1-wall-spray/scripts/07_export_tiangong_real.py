@@ -1,17 +1,18 @@
 # -*- coding: utf-8 -*-
 """步骤7: 天工3 真机动作导出 (从回放 qpos38 提取关节指令流).
 
-回放通道的 wall_spray_motion.npz 是 MuJoCo qpos38(含 freejoint, 世界位姿) —— 真机
-不需要 freejoint: 骨盆高度已由腿部关节实现. 本脚本抽出 31 个铰链关节(URDF 命名,
-rad), 做三件真机安全处理:
-  1) 限位钳制: 05 立方样条在路点间小幅过冲(实测 shoulder_yaw ~0.24rad), 全帧 clip;
-  2) 限速重定时(帧级): 关节大跳(支切换~3rad)的帧对按 v_max 拉长时间, 消 >10rad/s 尖峰;
-  3) 首尾 BLEND_S 秒从全零位线性渐入/渐出到动作首末帧(防直接跳第一帧猛跳).
+设计原则 (用户 2026-11-03):
+  真机下发的关节动作必须与仿真逐帧一致. 导出端**不做任何限制器**:
+  - 不钳位关节角 (超限只报告, 不改 q);
+  - 不按速度上限重定时/拉长时间 (不改时间轴);
+  - 不做首尾渐变/插值 (动作首帧就是仿真首帧).
+  控制器若跟不动, 由控制器返回异常/状态; 不能用减速、暂停、停止来"修正"动作.
+
 输出(与 npz 同目录):
   tiangong3_motion_real.csv   首列 t_s, 后 31 列=关节名(rad), 按时间升序
-  tiangong3_motion_real.json  对接元信息: 关节清单/单位/帧率/时长/限位/速度峰值
+  tiangong3_motion_real.json  对接元信息: 关节清单/单位/帧率/时长/限位/速度/加速度;
+                              超限与峰值只作报告(action_limited=false)
 用法: G1W_OUT=<run目录> MOTION_VER=v.. python 07_export_tiangong_real.py
-      G1W_T3_NO_BLEND=1 关渐入渐出; G1W_T3_BLEND_S=2 渐变时长; G1W_T3_VMAX=2.5 限速
 """
 import json
 import os
@@ -22,9 +23,6 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.environ.get("G1W_OUT", os.path.join(BASE, "output"))
 VER = os.environ.get("MOTION_VER", "t3_v1")
 FPS = 30.0
-BLEND_S = float(os.environ.get("G1W_T3_BLEND_S", "2.0"))
-NO_BLEND = os.environ.get("G1W_T3_NO_BLEND", "") not in ("", "0")
-V_MAX = float(os.environ.get("G1W_T3_VMAX", "2.5"))   # 关节速度上限(rad/s)
 
 # MJCF/URDF 铰链序(qpos[7:38]); 名称=URDF joint name
 JOINTS = [
@@ -73,86 +71,70 @@ def _load_limits():
 UPPER_IDX = list(range(12, 31))         # 腰3+头2+左臂7+右臂7 (JOINTS 下标)
 
 
-def export(npz_path, blend_s=BLEND_S, v_max=V_MAX):
+def export(npz_path, blend_s=0.0, v_max=None):
+    """导出真机动作; blend_s/v_max 仅为兼容旧调用保留, 不再改变动作."""
     m = np.load(npz_path)
     qpos = m["qpos"].astype(float)
-    q = qpos[:, 7:].copy()                        # (N,31) 铰链关节
-    pz = qpos[:, 2:3].copy()                      # (N,1) 骨盆高度(米, 随关节同步重定时)
+    q = qpos[:, 7:].copy()                        # (N,31) 铰链关节, 原始值
+    pz = qpos[:, 2:3].copy()                      # (N,1) 骨盆高度(米), 原始值
     lim = _load_limits()
     assert lim, "关节限位表为空(mujoco 与 URDF 均不可用), 拒绝导出"
 
-    # 1) 限位钳制(样条过冲)
-    n_clip = 0
+    # 时间轴: 30 Hz 均匀; 不做任何重定时/拉长.
+    n = len(q)
+    t = np.arange(n, dtype=float) / FPS
+
+    # 只报告, 不改动作: 关节越限与速度/加速度峰值.
+    over = []
+    over_max = {}
     for name, (lo, hi) in lim.items():
         if name not in JOINTS:
             continue
         k = JOINTS.index(name)
-        qc = np.clip(q[:, k], lo, hi)
-        n_clip += int((qc != q[:, k]).sum())
-        q[:, k] = qc
-
-    # 2) 帧级限速重定时: 正常帧 1/30s, 大跳帧对按 v_max 拉时; 重采样回均匀 30Hz
-    qp = np.hstack([q, pz])                       # 32列: 31关节 + 骨盆高(末列, 米)
-    dt = np.full(len(qp), 1.0 / FPS)
-    dt[1:] = np.maximum(dt[1:], np.abs(np.diff(qp[:, :31], axis=0)).max(1) / v_max)
-    t_src = np.concatenate([[0.0], np.cumsum(dt)[:-1]])   # 帧时刻=前缀和(去尾, 与q等长)
-    t_new = np.arange(0, t_src[-1], 1.0 / FPS)
-    # 线性重采样(非样条): 样条在拉时区边界会过冲, 重新顶破限位/速度上限
-    idx = np.searchsorted(t_src, t_new, side="right") - 1
-    idx = np.clip(idx, 0, len(t_src) - 2)
-    w = ((t_new - t_src[idx]) / (t_src[idx + 1] - t_src[idx]))[:, None]
-    qp = qp[idx] * (1 - w) + qp[idx + 1] * w
-    t = t_new
-    for name, (lo, hi) in lim.items():        # 二次钳制(重采样残余)
-        if name in JOINTS:
-            k = JOINTS.index(name)
-            qp[:, k] = np.clip(qp[:, k], lo, hi)
-
-    # 3) 首尾渐入渐出(全零位 <-> 动作首末帧); 骨盆高渐入到首帧值(零位骨盆=首帧站立高)
-    if blend_s > 0:
-        nb = int(round(blend_s * FPS))
-        ramp = np.linspace(0.0, 1.0, nb)[:, None]
-        qp0 = qp[0].copy(); qp0[31] = qp[0, 31]
-        qp1 = qp[-1].copy(); qp1[31] = qp[-1, 31]
-        qp = np.vstack([qp0 * ramp + (1 - ramp) * np.hstack([np.zeros(31), [qp[0, 31]]]),
-                        qp,
-                        qp1 * ramp[::-1] + (1 - ramp[::-1]) * np.hstack([np.zeros(31), [qp[-1, 31]]])])
-        t = np.arange(len(qp)) / FPS
-    q, pz = qp[:, :31], qp[:, 31:]
-
-    # 自检报告: 限位/速度
-    over = [n for n in JOINTS if n in lim
-            and (q[:, JOINTS.index(n)].min() < lim[n][0] - 1e-6
-                 or q[:, JOINTS.index(n)].max() > lim[n][1] + 1e-6)]
+        lo_v = float(q[:, k].min())
+        hi_v = float(q[:, k].max())
+        if lo_v < lo - 1e-9 or hi_v > hi + 1e-9:
+            over.append(name)
+            over_max[name] = [round(lo_v, 6), round(hi_v, 6)]
     dq = np.abs(np.diff(q, axis=0)) * FPS
-    vmax_arr = dq.max(0)
+    vmax_arr = dq.max(0) if len(q) > 1 else np.zeros(len(JOINTS))
+    ddq = (np.abs(np.diff(q, n=2, axis=0)) * (FPS ** 2)
+           if len(q) > 2 else np.zeros((0, len(JOINTS))))
+    amax_arr = ddq.max(0) if len(ddq) else np.zeros(len(JOINTS))
 
     out_csv = os.path.join(os.path.dirname(npz_path), "tiangong3_motion_real.csv")
     with open(out_csv, "w", encoding="utf8") as f:
         f.write("t_s," + ",".join(JOINTS) + "\n")
-        for i in range(len(q)):
+        for i in range(n):
             f.write(",".join(f"{v:.6f}" for v in [t[i], *q[i]]) + "\n")
     # 上身通道(天工自带整机控制: 平衡/下蹲归控制器, 只下发腰/头/双臂 + 骨盆高参考)
     up_names = [JOINTS[k] for k in UPPER_IDX]
     out_up = os.path.join(os.path.dirname(npz_path), "tiangong3_motion_upper.csv")
     with open(out_up, "w", encoding="utf8") as f:
         f.write("t_s," + ",".join(up_names) + ",pelvis_z_m\n")
-        for i in range(len(q)):
+        for i in range(n):
             row = [t[i], *q[i][UPPER_IDX], pz[i, 0]]
             f.write(",".join(f"{v:.6f}" for v in row) + "\n")
     meta = dict(
-        robot="tiangong3", fps=FPS, n_frames=int(len(q)),
-        duration_s=round(float(t[-1]), 2), units="rad",
+        robot="tiangong3", fps=FPS, n_frames=int(n),
+        duration_s=round(float(t[-1]) if n else 0.0, 3), units="rad",
         joint_order=JOINTS, n_joints=len(JOINTS),
-        retiming_v_max=v_max,
-        blend_s=blend_s, blend_note=("首尾各 %.1fs 从全零位线性渐入/渐出到动作首末帧"
-                                     "(G1W_T3_NO_BLEND=1 可关)" % blend_s),
-        frames_limit_clipped=n_clip,
+        action_limited=False,
+        retime=False,
+        retiming_v_max=None,
+        blend_s=0.0,
+        blend_note="无首尾渐变; CSV 关节角与仿真 qpos 逐帧一致",
+        frames_limit_clipped=0,
         joints_limit_over=over,
-        joint_max_vel_rad_s={n: round(float(v), 2)
-                             for n, v in zip(JOINTS, vmax_arr)},
-        overall_max_vel_rad_s=round(float(vmax_arr.max()), 2),
-        speed_note="关节速度为位置差分估计(重定时后); 真机首试建议 0.25~0.5x 缩放播放",
+        joints_limit_over_values=over_max,
+        joint_max_vel_rad_s={n_: round(float(v), 3)
+                             for n_, v in zip(JOINTS, vmax_arr)},
+        overall_max_vel_rad_s=round(float(vmax_arr.max()), 3),
+        joint_max_accel_rad_s2={n_: round(float(v), 2)
+                                for n_, v in zip(JOINTS, amax_arr)},
+        overall_max_accel_rad_s2=round(float(amax_arr.max()), 2),
+        speed_note=("未限幅/未重定时/未钳制; 关节角与仿真 qpos 逐帧一致. "
+                    "越限/超速只报告, 不改动作; 跟踪失败由控制器回报异常."),
         channels=dict(
             full_body="tiangong3_motion_real.csv — 31关节全身位置流(含腿, 仅当天工控制器接受全身位置指令时用)",
             upper="tiangong3_motion_upper.csv — 腰3+头2+双臂14位置流 + pelvis_z_m 骨盆高度参考(米)。"
@@ -164,12 +146,14 @@ def export(npz_path, blend_s=BLEND_S, v_max=V_MAX):
               ensure_ascii=False, indent=1)
     print(f"[真机导出] {out_csv}\n[真机导出] 上身通道 {out_up}")
     print(f"[真机导出] 元信息 {out_json}")
-    print(f"[真机导出] {len(q)} 帧 {t[-1]:.1f}s | 限位钳制 {n_clip} 帧次, 残余越界 "
-          f"{over if over else '无'} | 关节速度峰值 {vmax_arr.max():.2f} rad/s (限 {v_max})")
+    print(f"[真机导出] {n} 帧 {t[-1] if n else 0:.1f}s | 动作与仿真逐帧一致 | "
+          f"限位越界 {over if over else '无'} | 速度峰值 {vmax_arr.max():.2f} rad/s "
+          f"| 加速度峰值 {amax_arr.max() if len(amax_arr) else 0:.2f} rad/s^2 "
+          f"(只报告, 未限幅/未重定时)")
     return out_csv, out_json
 
 
 if __name__ == "__main__":
     p = os.path.join(OUT, "ufo_motion", VER, "wall_spray_motion.npz")
     assert os.path.exists(p), f"动作文件不存在: {p} (先跑 05, 或检查 MOTION_VER)"
-    export(p, blend_s=(0.0 if NO_BLEND else BLEND_S))
+    export(p)

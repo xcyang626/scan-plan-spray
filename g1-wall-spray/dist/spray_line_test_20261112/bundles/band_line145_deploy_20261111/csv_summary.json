@@ -1,0 +1,66 @@
+{
+ "csv": "station/t3_plans/plan_20261111_band_line145/tiangong3_joint_trajectory_10.csv",
+ "points": 303,
+ "dt_s": 0.36,
+ "duration_s": 13.314,
+ "t_wp_source": "trajectory.npz:t_wp",
+ "dt_min_max_s": [
+  0.0333,
+  0.0625
+ ],
+ "joint_clamped": 0,
+ "joints_limit_over": [],
+ "joint_margin_min": 0.0,
+ "joint_limit_points": 67,
+ "q_jumps_gt06": 0,
+ "joint_min": [
+  -0.978,
+  -0.4363,
+  -0.4363,
+  -2.0721,
+  -1.8214,
+  -0.007,
+  -2.4482,
+  -1.7241,
+  -0.0141,
+  -1.0131
+ ],
+ "joint_max": [
+  0.1751,
+  0.0245,
+  0.0037,
+  0.1426,
+  0.092,
+  1.0683,
+  -0.3801,
+  0.0018,
+  1.2265,
+  0.236
+ ],
+ "pelvis_m": [
+  0.99,
+  0.99
+ ],
+ "band_width_m": 0.535,
+ "band_u": [
+  0.105,
+  0.64
+ ],
+ "row_heights": [
+  1.45
+ ],
+ "h_top": 1.45,
+ "posture": "stand",
+ "ik_fail": 0,
+ "stroke_ik_fail": 0,
+ "ik_fail_frac": 0.0,
+ "ik_policy": "strict",
+ "ik_fail_allowed_frac": 0.0,
+ "ik_strict": 303,
+ "tilt_max_deg": 0.0,
+ "row_angle_hist": {
+  "90°": 1
+ },
+ "waist_yaw_range_deg": 90.0,
+ "joint_safe_rad": 0.099483767
+}

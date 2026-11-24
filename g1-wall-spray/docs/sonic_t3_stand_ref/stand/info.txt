@@ -1,0 +1,1 @@
+Motion Information: stand (静态站立参考, 供天工3 SONIC 试跑)

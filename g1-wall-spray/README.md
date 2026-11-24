@@ -4,11 +4,12 @@
 **站+蹲双姿态**水平行走线喷涂轨迹，经网页工作站一键生成动作并下发——同一套
 代码支持 MuJoCo 仿真与物理 G1 实机（`robot_mode` 一项切换）。
 
-> **当前状态（V4.1 定稿 = 轻蹲+弯腰，2026-10-13；实机已验证到深蹲版 V3）**：
+> **当前状态（V5 多工位逐站贴合定稿，2026-10-21；实机已验证到深蹲版 V3）**：
 > 全带 0.35–1.45m 十二行，蹲姿地板 0.60（骨盆最深仅 约 0.55m）+ 腰 ±20° 弯腰
 > 下探——下蹲更浅更快（纯下蹲段 2.8s/Δ0.15m），平面由上肢 17 关节构造保证；
 > 底部 0.35/0.45 两行为窄带（0.36m，运动学硬极限）。仿真全链验收 15/15 全过，
-> 待实机 0.5× 首跑。能力演进编年史见 **[README_版本迭代.md](README_版本迭代.md)**，
+> 待实机 0.5× 首跑。**大墙多工位**见下节"V5 多工位逐站贴合"。
+> 能力演进编年史见 **[README_版本迭代.md](README_版本迭代.md)**，
 > sim/real 后端差异与安全操作见 **[README_仿真版与实机版区别.md](README_仿真版与实机版区别.md)**。
 
 ## 快速开始
@@ -50,6 +51,29 @@ cp station/env.json station/env.local.json   # 填 isaac_py/mujoco_py/groot_* �
   指向 dot ≥0.965、平面自检 a/b/c（行内腕心 z 极差=0/行角一致/横向分量≈0）、
   帧速峰 约 2.7 rad/s；`verify/check_v2_dual.py` 15 项全过。
 
+## V5 多工位逐站贴合（大墙全覆盖）
+
+站数 = `auto` 时走**逐站贴合**链路：条带**不必等分**，每站解自己的最大等宽带、
+自己的之字形轨迹，目标是整墙**恰好覆盖**（并集严格 = 墙，无缝隙、无超喷）。
+
+- **规划**（`10_station_app.py` → `03` 左钉模式 → `14` V5 全景图）：从墙左端贪心
+  推进，每站以"当前边界"为条带左缘求解（`G1W_BAND_ANCHOR=left`：收窄只从右缘收，
+  左缘严格钉住边界），下一站边界 = 本站实喷右缘 −5mm；每站校验自己的行高到
+  h_top（顶行被踢就缩请求宽重解）。
+- **宽度下限 0.2m（用户定稿）**：规划工位和需要喷涂的区域，条带宽度最低 0.2m。
+  `03` 收窄到内窗 <0.2m 直接报错（不再退化成 0.01m 的倒挂带），V5 逐站规划遇到
+  <0.2m 的条带也直接报错。墙尾处理：余量不足 0.2m 时由上一站收窄让余量长成独立
+  末站；余量只剩几毫米（≤8mm，上一站喷幅本就盖住）则直接并入上一站、条带右缘
+  钉墙端，不再单开一站。
+- **执行**：每站一个动作（`stations/<k>/ufo_motion/`），站间由 SONIC 左移**逐站
+  步距**（= 站位坐标之差，不是条带宽；末站动作右缘钉在墙端）；仿真 runner 与
+  实机 daemon 都在到站时换装该站动作。执行包内含 `motion/stations/station_<k>/`
+  与 `trajectory/multi_station_plan.json`（离线接力不丢站）。
+- **实测**（腰 ±5°、站+蹲）：2m 墙 5 站，条带宽 0.49/0.46/0.46/0.368/0.202；
+  3m 墙 7 站，0.49/0.46/0.46/0.49/0.46/0.31/0.307 —— 横向并集均严格=整墙、
+  站间零缝隙、末站右缘贴墙端，高度 0.35~1.45m 全覆盖、IK 全收敛；规划 ~100~210s
+  （随站数），逐站动作导出 ~15s，仿真接力逐站换装通过。
+
 ## 实机执行链路（robot_mode=real）
 
 ```
@@ -69,20 +93,113 @@ cp station/env.json station/env.local.json   # 填 isaac_py/mujoco_py/groot_* �
   腕心高度偏差（走线水平度）/ 枪偏离法向。
 - 部署二进制与 SONIC 资产在 GR00T 克隆 `gear_sonic_deploy/`（需先构建）。
 
+## 天工3 站姿喷涂控制台（独立页面，与 G1 分开）
+
+G1 工作站（`10_station_app.py :8090`）现在**只服务 G1**；天工3 拆分到独立控制台
+`20_tiangong_app.py`（默认 `:8091`），两页头部有互跳链接。控制指令不再走我们的
+GR00T/SONIC 链路，而是**原样调用同事的《天工站立腰三轴+右臂 100% 真机部署包 v2.0》**
+（`scripts/vendor/tiangong_stand_waist3axis_hardware_deploy_v2.0/`，vendor 目录不动）：
+播放器只发 `/hric/robot/stand_cmd + /arm/cmd`，带电机错误码/反馈超时/跟踪误差守卫。
+
+```
+页面(8091) ──bash source ROS──> make_live_100_action.py(采集+生成, 只读反馈)
+          ──────────────────> play_stand_arm_json.py --check-only(预检, 不发布)
+          ──────────────────> play_stand_arm_json.py --execute(受保护播放)
+```
+
+### 天工3 快速开始
+
+**工作站（只做点云/规划/导出 CSV，不需要 ROS）**
+
+```bash
+cd g1-wall-spray
+python3 scripts/20_tiangong_app.py --port 8091
+# 浏览器打开 http://127.0.0.1:8091
+# ① 上传点云(可选) → ② 生成轨迹 → 选 CSV → ③/④ 在机器人主机上做
+```
+
+**机器人算力主机（生成动作/预检/执行）**
+
+```bash
+ssh nvidia@192.168.41.2
+cd <repo>/g1-wall-spray
+# 官方 SDK 的 xos(含 ros2_bridge_msgs) + 同事部署包工作空间
+source ~/xos/setup.bash
+source ~/tour_demo/install/setup.bash 2>/dev/null || true
+/usr/bin/python3 scripts/20_tiangong_app.py --port 8091
+```
+
+`station/env.local.json` 可覆盖 `t3_ros_setup` / `t3_python` / `t3_plan_py`
+（规划解释器要带 numpy/scipy/matplotlib；机器人主机没有科学栈时，可在工作站生成
+CSV 后把 `station/t3_trajectories/plan_*.csv` 拷过去，再走 ③④）。
+
+**产物目录（均在 .gitignore 内，可随时删除重建）**
+
+| 目录 | 内容 | 重建方式 |
+|---|---|---|
+| `station/t3_plans/` | cfg/图/npz/cloud_report | 重新点【② 生成轨迹】 |
+| `station/t3_trajectories/` | 规划 CSV + 上传 CSV | `default_*` 首次启动自动种；规划自动生成 |
+| `station/t3_runs/` | 动作 JSON + manifest | 重新【③ 生成动作】 |
+| `station/t3_clouds/` | 上传的点云 | 重新上传 |
+| `output/ws_cache/tiangong3_v2_*` | 02 工作区缓存(按腰限/站位) | 缺缓存时 02 自动重算 |
+
+- **流程（与 G1 同序）**：① 点云输入（可选；上传后规划先跑 `11_cloud_scan` 拟合
+  墙距/喷涂带/最高行/凸出障碍，不传则按站位生成虚拟墙面）→ ② 生成轨迹（我们的
+  03 天工3 之字轨迹 → `21` 转部署包 CSV；也可选/传已有 CSV）→ ③ 采集生成 100%
+  动作 → ④ 预检 → 勾安全确认 → 执行。页面左侧是 three.js + 天工3 URDF 模型，
+  右下是墙面/腕心规划图（点图页内缩放/平移/× 关闭）。
+- **ROS 环境**：页面探针默认用 `/usr/bin/python3`（系统 Python 3.12，带 rclpy+
+  yaml；不要用 conda 的 `python3`，它没有 yaml）。本机若仍红，读到的是
+  `No module named 'ros2_bridge_msgs'` —— 该消息包属于**天工官方 SDK 的 `~/xos`
+  工作空间**（公开 SDK 仓库在本机 `~/桌面/tiangong3/xhumanoid_sdk`，
+  `Open-X-Humanoid/xhumanoid_sdk`；消息字段见 `docs/天工3.0_SDK文档_26.06.x.md`），
+  需要在机器人算力主机（`ssh nvidia@192.168.41.2`）上 `source ~/xos/setup.bash`。
+  `t3_ros_setup` 默认已按 `/opt/ros/jazzy` + `~/xos` + `~/tour_demo` 顺序 source。
+  工作站只做规划/导出，不需要 ROS。
+- **工具轴与喷嘴（2026-10-29 更新）**：天工3 的喷雾轴沿末端 **-z**，不是 G1 的
+  +x；右手摆设手 `right_tcp_link` 已删除，改为 `right_nozzle_joint "0 0.10 0"`
+  的 **10cm 刚性喷嘴**（喷嘴点=腕系 +y 10cm，喷雾轴=腕 -z）。
+  旧 0.044 TCP 仅作历史记录。02/03 仍按腕心规划；喷嘴点多任务基线见
+  `scripts/24_nozzle_nullspace.py` 与 `docs/喷嘴多任务控制/`。
+- **规划闭环**：03 用点级 IK 门（NN + 3 邻域种子 + 4cm 粗采样）选带宽，再由全点
+  2cm 主管线 IK 严格校验；走线点 IK 失败按内窗 3cm 收紧重解（最多 10 次）。默认
+  0.70m 站位 / rp ±25° / yaw ±90° / 请求 0.90m / 最高行 1.65m → 实测
+  **0.82m 宽 × 0.80m 高**（0.85~1.65m 9 行、422 点、IK 0 失败、FK 墙面夹角
+  89.2~90°、CSV 工具轴偏差 ≤0.78°）。`21` 只导出关节在 URDF 限位内、走线点
+  0 失败的轨迹。
+- **与同事 0.8×0.7 的差距已查清并复现**：他的 TCP 实际是 y 0.80m（-0.56~0.24）
+  × z 0.75m（0.855~1.605）、x 恒 0.343、全程垂直。我们此前卡在 0.6m 是三个
+  口径叠加：①腰 rp 只给 20°（他用 25°）；②最高行 1.45（他顶到 1.605）；
+  ③03 的求解起始宽度硬编码 0.70（请求 0.8 实际内窗只剩 0.72）。修正后同口径
+  超出他的范围，且 IK 全收敛。
+- **执行门控**：必须"预检通过"且勾选安全确认才能执行；执行过一次预检即作废，
+  再执行需重新预检（包内约定：执行前即时预检）。
+- **运行位置**：控制实机需在天工3 算力主机上跑（Ubuntu 24.04 + ROS 2 Jazzy +
+  `ros2_bridge_msgs`）；工作站上也能开，仅用于轨迹管理/看历史，生成/预检/执行
+  在缺 ROS 环境时自动禁用（页面【ROS 环境】徽章显示探针真因）。
+- **环境配置**（`station/env.json` → `env.local.json` 覆盖 → 环境变量 `G1W_T3_*`）：
+  `t3_ros_setup`（默认 source /opt/ros/jazzy + `~/xos` + ~/tour_demo）、
+  `t3_python`（默认系统 `/usr/bin/python3`，不要用 conda）、`t3_plan_py`（规划解释器，需 numpy/scipy/
+  matplotlib，留空回退 `isaac_py`）、`t3_params`/`t3_plan_params`（页面参数默认值）。
+- **安全**：页面【中止】= SIGINT 播放器（停指令流），**不是物理急停**；播放器
+  不控制喷枪（CSV 的 `spray_on` 仅供参考）。实机现场另配实体急停 + 专人监护。
+
 ## 规划管线（scripts/，与执行后端无关）
 
 | 步骤 | 脚本 | 要点 |
 |---|---|---|
 | 01 | `01_extract_wall_section.py` | 从语义点云提取墙面段（窗/立筋/管道障碍标注） |
-| 02 | `02_g1_workspace.py` | 腕心可达域蒙特卡洛，三平面保证区交集；按(腰限,蹲姿地板)缓存 `output/ws_cache/` |
-| 03 | `03_plan_trajectories.py` | 水平行走线 + 行角阶梯 + 锚点样条快速 IK（增量播种，约 1s） |
+| 02 | `02_g1_workspace.py` / `02_tiangong_workspace.py` | 腕心可达域蒙特卡洛，三平面保证区交集；按(机器人,腰限,站位,蹲姿地板)缓存 `output/ws_cache/`；天工3 喷嘴轴取 -z、perp 样本 2° |
+| 03 | `03_plan_trajectories.py` | 水平行走线 + 行角阶梯 + 锚点样条快速 IK（增量播种，约 1s）；天工3 纯垂直（仅 90°）+ 点级 IK 门；多工位用左钉模式 `G1W_BAND_ANCHOR=left` |
 | 04 | `04_visualize_3d.py` | 墙面/机器人轨迹图、3D 全景 |
 | 05 | `05_export_ufo_motion.py` | MJCF 内重解 IK（增量种子 0.3s）+ 时间参数化 + 五段过渡 + 枪轴审计 |
 | 05b/06/06b | | 时序图 / MuJoCo 回放渲染 / mp4 合成 |
-| 10 | `10_station_app.py` | 网页工作站（默认绑 127.0.0.1，仅本机） |
+| 10 | `10_station_app.py` | 网页工作站（默认绑 127.0.0.1，仅本机）；`stations=auto` 走多工位逐站贴合；**页面拆分后仅服务 G1** |
+| 20 | `20_tiangong_app.py` | 天工3 站姿喷涂控制台（独立页 :8091，见上节；11 点云→02→03→21，vendor 调同事 v2.0 部署包） |
 | 11 | `11_cloud_scan.py` | PLY/PCD/NPY 点云解析 → 墙面距离/开口/障碍报告 |
 | 12 | `12_train_nn_ik.py` | NN-IK 训练（全域大模型 `--universal`） |
 | 13 | `13_base_compensation.py` | 基座扰动补偿验证（世界系腕心锁定） |
+| 14 | `14_multi_station_plan.py` | 多工位条带划分/全景图（V4 等分；V5 逐站走线图 `--fig-only`） |
 
 - **NN-IK 全域模型** `station/nn_ik/g1_all_nn_ik.npz`：8 维条件输入（目标+指向+
   骨盆参考+腰限），换腰限档/蹲姿地板/姿态**免重训**；iters=60 种子收敛率 64%
@@ -130,3 +247,9 @@ cp station/env.json station/env.local.json   # 填 isaac_py/mujoco_py/groot_* �
    脚本 + 慢环部分能力。
 5. 首次实机建议流程：sim 验证轨迹 → 实机启动 → 急停测试 → 0.5× 空跑 → 全速；
    V4.1 新工况 = 腰 20° 持续前倾 + 轻蹲 0.60，首跑务必 0.5×。
+6. **多工位的站间左移是开环**（SONIC 按时间×速度积分，无世界反馈），站位累积误差
+   靠人工监护；仿真里伺服已改成"以首站为相对基准"，不会再因底座左移把枪往回拉
+   （修前横向落点误差随累计左移单调增大：站4 −0.27m、p95 0.8~1.2m）。
+7. **仿真接力的绝对落点精度有限**：MuJoCo 手臂跟踪本身噪声大（竖向 p95 0.3~0.5m、
+   横向 ±0.1~0.3m），只能用来验证"站序/换装/步距/不摔倒"，不能当落点精度验收；
+   落点精度要等实机数据。

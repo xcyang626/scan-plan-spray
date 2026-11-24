@@ -107,7 +107,7 @@ def load_cloud(path):
 
 
 # ---------------- 墙面拟合与障碍 ----------------
-def analyze(pts, dist_nominal=None, rib_depth=0.05, inset=0.02):
+def analyze(pts, dist_nominal=None, rib_depth=0.05, inset=0.02, h_top=1.45):
     warns = []
     from scipy import ndimage
     if len(pts) < 500:
@@ -210,7 +210,7 @@ def analyze(pts, dist_nominal=None, rib_depth=0.05, inset=0.02):
                                  for o in obstacles[:6]))
 
     out = dict(distance=round(distance, 4), wall_u=wall_u, wall_h=wall_h,
-               stroke_u=stroke_u, h_top=float(min(1.45, wall_h[1] - 0.05)),
+               stroke_u=stroke_u, h_top=float(min(h_top, wall_h[1] - 0.05)),
                obstacles=obstacles + ([window] if window else []),
                warns=warns, n_pts=int(len(pts)))
     return out
@@ -296,9 +296,11 @@ def main():
     ap.add_argument('--dist', type=float, default=None)
     ap.add_argument('--out', default=os.path.join(BASE, 'output', 'cloud_report.json'))
     ap.add_argument('--png', default=None)
+    ap.add_argument('--h-top', type=float, default=1.45,
+                    help='最高行上限(m); 实际取 min(该值, 墙高-5cm), G1 默认 1.45')
     a = ap.parse_args()
     pts = load_cloud(a.cloud)
-    rep = analyze(pts, a.dist)
+    rep = analyze(pts, a.dist, h_top=a.h_top)
     rep['cloud_file'] = os.path.abspath(a.cloud)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     json.dump(rep, open(a.out, 'w', encoding='utf8'), ensure_ascii=False, indent=1)

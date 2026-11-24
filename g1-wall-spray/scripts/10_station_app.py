@@ -76,6 +76,10 @@ EXEC_SPEED_MIN, EXEC_SPEED_MAX = 0.05, 1.5
 G1_CROUCH_LO_DUAL = 0.35     # G1 双姿态(站+蹲)的蹲姿下界
 G1_CROUCH_LO_STAND = 0.60    # G1 纯站姿(不下蹲)时的下界
 T3_CROUCH_LO = 0.43           # 天工3 蹲姿地板 = 腿几何下限
+# 多工位条带宽度下限(2026-10-21 用户定稿): 规划工位和需要喷涂的区域, 宽度
+# 最低 0.2m。低于此值的条带既喷不出有效幅面(实测窄到 0.01m 时带甚至倒挂),
+# 站位/步距也没有意义 —— 规划阶段就不该产生, 产生了直接报错。
+MIN_STRIP_W = 0.20
 # 官方安全保持站姿(v7 首帧, SONIC 交错序) —— 启动机器人后持续保持, 防 reference 回放
 HOLD_POSE_UPPER17 = _ENV_JSON.get("hold_pose_upper17_sonic",
                                   [0.0, 0.0, 0.0, 0.2, 0.0, 0.2, 0.0, 0.0, 0.0,
@@ -965,10 +969,17 @@ def exec_spray(motion_path, run_dir=None, speed=None, stations=1):
                             walk_dy=round(float(max(_steps)), 3),
                             walk_list=_wl,
                             walk_v=0.25, settle_s=2.5, band=band)
-                log(f"▶ 多工位接力(仿真): 最少 {_n} 站覆盖整墙 "
+                # V5 逐站贴合: 每站自己的动作(条带宽不同); 列表与站数一致才下发
+                _ml = [m for m in (_p14.get("exec_hint", {}).get("motion_list") or [])
+                       if isinstance(m, str) and os.path.exists(m)]
+                if len(_ml) == _n:
+                    trig.update(motion_list=_ml, motion=_ml[0])
+                    motion_path = _ml[0]
+                log(f"▶ 多工位接力(仿真): {_n} 站覆盖整墙 "
                     f"{_p14['wall_width']:.2f}m, 智能站距 "
                     f"{min(_steps):.3f}~{max(_steps):.3f}m"
-                    f"({len(_wl)} 段), 左移速度 0.25 m/s")
+                    f"({len(_wl)} 段), 左移速度 0.25 m/s"
+                    + (f"; V5 逐站动作 ×{_n}" if len(_ml) == _n else ""))
             except Exception as ex:
                 return {"err": f"多工位执行需要 multi_station_plan.json(先以"
                                f"多工位模式完成规划), 且字段须完整"
@@ -1039,7 +1050,9 @@ def exec_spray(motion_path, run_dir=None, speed=None, stations=1):
                            "(重试一次, 仍失败则重启机器人)"}
         r = _DAEMON.call("relay", motion=motion_path, walk_list=_wl,
                          speed=speed, walk_v=_WALK_V, settle_s=2.5,
-                         mjcf=mjcf, band=_band, walk_t0=_WALK_T0, timeout=20)
+                         mjcf=mjcf, band=_band, walk_t0=_WALK_T0, timeout=20,
+                         motion_list=(_p14.get("exec_hint", {}).get("motion_list")
+                                      if stations == "auto" else None))
         if not r.get("ok"):
             if r.get("err") == "busy":
                 return {"err": "任务执行中 — 请等本轮完成/进入保持, 或先停止"}
@@ -1300,74 +1313,248 @@ def stage_plan(cfg):
         if cfg.get("posture") == "dual":
             # t3 分界 0.80(扫描定优: 站带0.75窄行归蹲后等宽 0.39->0.55); G1 维持 V2 定稿 0.65
             cfg.setdefault("crouch_top", 0.80 if cfg["robot"] == "tiangong3" else 0.65)
-        # ---- 多工位全覆盖(2026-10-15 旁路新增, stations="auto"; 旧单/双工位链路不变) ----
-        # 两段式: A) 以整墙为带跑 03 求最大等宽带 -> 14 条带划分(N=ceil(W/(w-2ov)),
-        # 站距 s=W/N 刚好, 重叠 ov 防缝); B) cfg.stroke_u 改首站带重跑 03 -> 14
-        # 用实际带宽校验防缝并出全景规划图。执行=同一动作+N 站左移(runner 现成)。
+        # ---- 多工位全覆盖(2026-10-15 旁路新增; 2026-10-21 V5 逐站贴合定稿) ----
+        # V5: 等分条带+单一动作模型废除 —— 等宽"死区"把 0.48 能力压到 0.29(每站
+        # 都被迫迁就最难站), 末站动作还会超出墙端。改为逐站贪心: 从墙左端起, 每
+        # 站以"当前边界"为条带左缘解**自己的**最大等宽带(03 左钉模式
+        # G1W_BAND_ANCHOR=left, 收窄只从右侧收), 条带宽各站不同、每站自己的之字
+        # 形轨迹; 下一站边界 = 本站实喷右缘 − 5mm(站间动作重叠恒 1cm), 直到恰好
+        # 贴到墙右端 —— 并集严格 = 整墙(完全刚好覆盖), 无重喷无超喷。
         _multi = (cfg.get("stations") == "auto")
         if _multi:
             if not cfg.get("cloud") or not cfg.get("wall_u_full"):
                 raise RuntimeError("多工位全覆盖需要点云(整墙范围 wall_u) — 请先上传点云")
             if cfg["robot"] != "g1":
                 raise RuntimeError("多工位全覆盖当前仅支持 G1(执行通道限制)")
-            cfg["stroke_u"] = cfg["wall_u_full"]       # 阶段A: 整墙为带, 求最大等宽带
+            cfg["stroke_u"] = cfg["wall_u_full"]       # 占位; 逐站 cfg 在 stations/k/
         json.dump(cfg, open(os.path.join(run_dir, "cfg.json"), "w", encoding="utf8"),
                   ensure_ascii=False, indent=1)
         if _estop_check("轨迹生成(03 规划前)"):
             return
 
-        def _run03_equal_width(stage_name, env_extra=None):
+        def _run03_equal_width(stage_name, out_dir, env0, env_extra=None):
             """03 + 外层等宽闭环(用户定稿 2026-10-15 完全等宽): 走线点有 IK 失败
             说明该带宽下存在解不动的点(旧行为直接丢点 -> 行截断/漏喷), 按带宽收紧
-            3cm 重解, 直到主管线全点收敛(以真实求解结果为最终裁决), 最多 3 轮。"""
+            3cm 重解, 直到主管线全点收敛(以真实求解结果为最终裁决), 最多 5 轮。"""
             _wmax = None
-            for _att in range(4):
-                _env03 = dict(env)
+            for _att in range(6):
+                _env03 = dict(env0)
                 _env03.update(env_extra or {})
                 if _wmax is not None:
                     _env03["G1W_WMAX"] = f"{_wmax:.2f}"
                 run_stage(stage_name, [ISA_PY, "03_plan_trajectories.py"], _env03)
-                _meta = json.load(open(os.path.join(run_dir, "trajectory_meta.json"),
+                _meta = json.load(open(os.path.join(out_dir, "trajectory_meta.json"),
                                        encoding="utf8"))
                 _sfail = int(_meta.get("stroke_ik_fail") or 0)
-                _bw = _meta.get("band_width")
+                _bw = _meta.get("band_width")      # **内窗**宽度(u_hi-u_lo)
                 if _sfail <= 0 or _bw is None:
                     return _meta
-                if _att == 3 or (_bw - 0.03) < 0.30:
-                    log(f"⚠ 仍有 {_sfail} 个走线点未收敛(带宽已到 {_bw}m) — "
+                # 口径: G1W_WMAX 是**名义带宽**, 03 的内窗 = W - 0.08(两端各内收
+                # 0.04)。以前这里拿内窗直接当名义带宽再 -0.03 -> 实际一次掉
+                # 11cm, 天工3 内侧 0.28m 一次就掉到 0.17m < 0.2m 下限, 触发
+                # 03 的硬报错(用户实测"天工3 时好时坏")。收紧步长按内窗 3cm 走。
+                if _att == 5 or (_bw - 0.03) < MIN_STRIP_W:
+                    log(f"⚠ 仍有 {_sfail} 个走线点未收敛(带宽已到 {_bw}m, "
+                        f"距下限 {MIN_STRIP_W:.2f}m 不足 3cm) — "
                         f"请检查站位/腰限/点云")
                     return _meta
-                _wmax = round(_bw - 0.03, 2)
+                _wmax = round(_bw - 0.03 + 0.08, 2)
                 log(f"▶ 等宽闭环: 带宽 {_bw}m 有 {_sfail} 个走线点不可达, "
-                    f"收紧到 {_wmax}m 重解(第 {_att + 2} 次)")
+                    f"收紧到内窗 {round(_bw - 0.03, 2)}m 重解(第 {_att + 2} 次)")
             return None
 
-        _meta = _run03_equal_width(
-            "03 轨迹规划(锚点+样条+NN种子快速IK)",
-            env_extra=({"G1W_HMIN_FLOOR": "0.35"} if _multi else None))
-        if _multi and _meta is not None:
-            run_stage("14 多工位条带划分(整墙全覆盖)",
-                      [ISA_PY, "14_multi_station_plan.py", "--run", run_dir], env)
-            _p14 = json.load(open(os.path.join(run_dir, "multi_station_plan.json"),
-                                  encoding="utf8"))
-            log(f"★ 多工位划分: 最少 {_p14['n_stations']} 站无缝覆盖整墙 "
-                f"{_p14['wall_width']:.2f}m (每站喷自己条带 "
-                f"{min(_p14['steps']):.3f}~{max(_p14['steps']):.3f}m, 带宽独立贴合, "
-                f"单站≥{_p14.get('s_min', 0.30)}m, 不重叠)")
-            cfg["stroke_u"] = _p14["first_plan_band"]  # 阶段B: 只按首站带出动作
-            json.dump(cfg, open(os.path.join(run_dir, "cfg.json"), "w", encoding="utf8"),
-                      ensure_ascii=False, indent=1)
-            # 蹲姿地板钳 0.35: 深蹲行全宽能力弱会拖窄带宽, 多工位优先墙宽覆盖
-            _meta = _run03_equal_width("03 首站带动能重规划(多工位)",
-                                       env_extra={"G1W_HMIN_FLOOR": "0.35"})
-            run_stage("14 多工位终版校验+全景图",
+        if _multi:
+            _U0, _U1 = (float(v) for v in cfg["wall_u_full"])
+            if (_U1 - _U0) < MIN_STRIP_W - 1e-6:
+                raise RuntimeError(
+                    f"墙宽 {_U1 - _U0:.3f}m < 宽度下限 {MIN_STRIP_W:.2f}m —— "
+                    f"喷不出有效幅面, 请换更宽的墙")
+            _st_root = os.path.join(run_dir, "stations")
+            shutil.rmtree(_st_root, ignore_errors=True)
+            os.makedirs(_st_root, exist_ok=True)
+            _b, _k = _U0, 0
+            _s_req = 0.49                    # 首站请求宽; 之后随上一站实宽局部自适应
+            _absorb = 0                      # 墙尾碎条并入上一站的次数(防循环)
+            _w_done_max = 0.0                # 已达成最大条带宽(下一站 03 热启动用)
+            _st_list = []
+            while _b < _U1 - 1e-6:
+                _k += 1
+                if _k > 16:
+                    raise RuntimeError("逐站规划超过 16 站 — 请检查点云墙宽/腰限设置")
+                _rem = _U1 - _b
+                if _rem < MIN_STRIP_W - 1e-6 and _st_list:
+                    if _rem <= 0.008:
+                        # 墙尾只差几毫米(3m 墙实测余量 0.0001m): 上一站的**喷幅**
+                        # 已经盖到墙端(喷带右缘 = 条带右缘 +5mm), 不需要再开一站 ——
+                        # 把上一站的条带右缘钉到墙端(并集仍严格=整墙)就收工。
+                        # 以前这里会反复收窄/重解, 耗光收窄次数后开出一个 0 宽的
+                        # 站(用户 3m 墙实测: 站11 请求宽 0.00m 直接炸)。
+                        _last = _st_list[-1]
+                        _last["strip"][1] = round(_U1, 4)
+                        _last["width"] = round(_U1 - _last["strip"][0], 4)
+                        log(f"▶ 墙尾余量 {_rem * 1000:.1f}mm(≤8mm, 上一站喷幅已盖住)"
+                            f" → 并入上一站, 条带右缘钉墙端")
+                        break
+                    if _absorb >= 3:
+                        raise RuntimeError(
+                            f"墙尾余量 {_rem:.3f}m 无法在 {MIN_STRIP_W:.2f}m 下限内"
+                            f"分配成独立末站(已收窄重解 {_absorb} 次) —— "
+                            f"请放宽腰限/调整站位/降低 h_top, 或换更宽的墙")
+                    # 墙尾余量(<0.2m): 上一站**收窄**, 让余量长成一个 >=0.2m 的
+                    # 独立末站 —— 收窄必可行(窄窗 ⊂ 已解宽窗, 左钉同缘, 顶行也
+                    # 保得住); 反向并宽会撞顶行踢除区, 缩回来白跑(实测踩中)。
+                    # 收窄到 0.2 以下就无解(不能破下限) -> 改为并宽: 上一站直接
+                    # 吃掉尾巴(整墙仍恰好覆盖, 该站变宽但 >=0.2)。
+                    _prev = _st_list.pop()
+                    _b = _prev["strip"][0]
+                    # 收窄量留 2mm 余量 + 保留 4 位小数: 墙尾余量常只差零点几毫米
+                    # (2m 墙实测 0.1996m), round(...,3) 会把收窄量整个抹平,
+                    # 末站又掉回 0.1996m < 0.2m 下限。
+                    _w_new = round(_prev["width"] - (MIN_STRIP_W + 0.002 - _rem), 4)
+                    if _w_new < MIN_STRIP_W - 1e-6:
+                        _w_new = round(_prev["width"] + _rem, 4)
+                        log(f"▶ 墙尾余量 {_rem:.3f}m 过碎 → 上一站并宽到 "
+                            f"{_w_new:.2f}m 重解(整条吃掉尾巴, 不破 0.2m 下限)")
+                    else:
+                        log(f"▶ 墙尾余量 {_rem:.3f}m 过碎 → 上一站收窄到 {_w_new:.2f}m"
+                            f" 重解, 余量长成独立末站")
+                    _s_req = max(MIN_STRIP_W, _w_new)
+                    shutil.rmtree(_prev["dir"], ignore_errors=True)
+                    _k -= 1
+                    _absorb += 1
+                    continue
+                _s_req = min(_s_req, _rem)
+                _kdir = os.path.join(_st_root, str(_k))
+                os.makedirs(_kdir, exist_ok=True)
+                _kcfg = dict(cfg)
+                _kcfg["stroke_u"] = [round(_b - 0.035, 4), round(_b + 0.045 + _s_req, 4)]
+                json.dump(_kcfg, open(os.path.join(_kdir, "cfg.json"), "w",
+                                      encoding="utf8"), ensure_ascii=False, indent=1)
+                _kenv = dict(env)
+                _kenv.update({"G1W_CFG": os.path.join(_kdir, "cfg.json"),
+                              "G1W_OUT": _kdir, "G1W_BAND_ANCHOR": "left"})
+                _h_top_k = float(cfg.get("h_top", 1.45))
+                _att_k = 0
+                while True:
+                    # 注: 不做 G1W_WMAX 热启动 —— 它是**名义带宽**(内窗 = W-0.08),
+                    # 按内窗给会把带切窄(实测 6 站变 7 站); 而逐站贴合的请求宽
+                    # 本来就卡住带宽, 等宽循环首轮就是 s_req, 没有 0.70 空转.
+                    _m = _run03_equal_width(
+                        f"03 逐站规划·站{_k}(条带左缘 {_b:.3f}m, 请求宽 {_s_req:.2f}m)",
+                        _kdir, _kenv, env_extra={"G1W_HMIN_FLOOR": "0.35"})
+                    if _m is None:
+                        raise RuntimeError(f"站{_k} 03 规划失败(等宽闭环未收敛)")
+                    _sf = int(_m.get("stroke_ik_fail") or 0)
+                    if _sf > 0:
+                        # 精度限制器(2026-11-24 用户要求关闭): 实机达不到 mm 级,
+                        # 少量走线点未收敛不再否定整站, 只告警并沿用现有轨迹.
+                        # 需要恢复旧硬门时设环境变量 G1W_REQUIRE_IK=1.
+                        if os.environ.get("G1W_REQUIRE_IK", "0") == "1":
+                            raise RuntimeError(f"站{_k} 仍有 {_sf} 个走线点未收敛(带宽 "
+                                               f"{_m.get('band_width')}m) — 请放宽腰限档位"
+                                               f"或调整站位后重试")
+                        log(f"⚠ 站{_k} 有 {_sf} 个走线点未收敛(带宽 "
+                            f"{_m.get('band_width')}m) — 精度限制器 report-only, "
+                            f"沿用现有轨迹继续(G1W_REQUIRE_IK=1 可恢复硬门)")
+                    # 高度覆盖校验: 本站行高必须到 h_top(该站自己的窗口太宽时顶行
+                    # 会被 03 顶保护踢掉 → 墙顶漏一条) —— 缩请求宽重解本站, 最多 2 次
+                    _hs_k = [float(r["h"]) for r in (_m.get("row_params") or [])]
+                    _hmax_k = max(_hs_k) if _hs_k else 0.0
+                    _hmin_k = min(_hs_k) if _hs_k else 9.9
+                    if (_hmax_k >= _h_top_k - 0.051 and _hmin_k <= 0.40) or _att_k >= 2:
+                        break
+                    _s_req = round(_s_req - 0.06, 3)
+                    _att_k += 1
+                    _kcfg["stroke_u"] = [round(_b - 0.035, 4),
+                                         round(_b + 0.045 + _s_req, 4)]
+                    json.dump(_kcfg, open(os.path.join(_kdir, "cfg.json"), "w",
+                                          encoding="utf8"), ensure_ascii=False,
+                              indent=1)
+                    log(f"▶ 站{_k} 行高只到 {_hmax_k:.2f}m(<{_h_top_k:.2f}, 顶行被踢)"
+                        f" → 缩请求宽到 {_s_req:.2f}m 重解(第 {_att_k} 次)")
+                if _hmax_k < _h_top_k - 0.051:
+                    raise RuntimeError(f"站{_k} 顶行在缩宽重解后仍只到 {_hmax_k:.2f}m"
+                                       f"(< h_top {_h_top_k:.2f}) — 该位置顶行不可达, "
+                                       f"请降低 h_top 或放宽腰限后重试")
+                _lo, _hi = (float(v) for v in _m["uniform_stroke_u"])
+                if _lo < _b - 0.002 or _hi - _lo < 0.05:
+                    raise RuntimeError(f"站{_k} 实喷带 [{_lo:.3f},{_hi:.3f}] 左缘未钉"
+                                       f"在边界 {_b:.3f} — 请检查 03 左钉模式")
+                _w = round(_hi - 0.005 - _b, 4)     # 条带宽 = 实喷带宽 − 两端各 5mm
+                if _w < MIN_STRIP_W - 1e-6:
+                    # 宽度下限(用户定稿 0.2m): 该位置能实喷的带宽不足下限 ->
+                    # 这个工位不成立, 明确报错(而不是规划出一个 0.0x 米的碎站)
+                    raise RuntimeError(
+                        f"站{_k} 条带宽度 {_w:.3f}m < 下限 {MIN_STRIP_W:.2f}m"
+                        f"(位置 u={_b:.3f}m 处实喷带只有 [{_lo:.3f},{_hi:.3f}]) —— "
+                        f"请放宽腰限/调整站位/降低 h_top, 或换更宽的墙")
+                _w_done_max = max(_w_done_max, _w)
+                _st_list.append(dict(
+                    idx=_k, dir=_kdir, width=_w,
+                    strip=[round(_b, 4), round(_hi - 0.005, 4)],
+                    band=[round(_lo, 4), round(_hi, 4)],
+                    u_robot=round(float(_m.get("u_robot") or 0.0), 4),
+                    h_max=round(_hmax_k, 2), h_min=round(_hmin_k, 2)))
+                log(f"★ 站{_k}: 条带 [{_st_list[-1]['strip'][0]:.3f},"
+                    f"{_st_list[-1]['strip'][1]:.3f}] 宽 {_w:.3f}m"
+                    f"(该站自己的之字形, 实喷 [{_lo:.3f},{_hi:.3f}], "
+                    f"行高 {_hmin_k:.2f}~{_hmax_k:.2f})")
+                _b = _hi - 0.005
+                # 下一站请求宽局部自适应: 顺利过的站 +3cm 试探(能宽则宽); 触发过
+                # 顶行缩宽重解的站不再试探(再探还会进顶行踢除区, 白跑且碎片化)
+                _s_req = round(_w + (0.03 if _att_k == 0 else 0.0), 3)
+            # 站1 产物复制到 run 根(04/05/页面指标/单站消费方兼容), 根 cfg=站1 cfg
+            # 图也要拷: 否则检查页 _figs() 找不到 run 根的图, 会回退到 output/
+            # 里的**旧 run 残留图**(2026-10-21 用户看到的就是 10-20 那张
+            # "统一u区间[0.36,0.35]" 的倒挂带, 与本次规划无关)
+            for _f in ("cfg.json", "trajectory_meta.json", "trajectory.npz",
+                       "wall_path.csv", "robot_path.csv", "trajectory_points.ply",
+                       "fig_wall_path_2d.png", "fig_robot_path_2d.png"):
+                _src = os.path.join(_st_list[0]["dir"], _f)
+                if os.path.exists(_src):
+                    shutil.copy2(_src, os.path.join(run_dir, _f))
+            _steps = [s["width"] for s in _st_list]
+            _walks = [round(_st_list[i + 1]["u_robot"] - _st_list[i]["u_robot"], 4)
+                      for i in range(len(_st_list) - 1)]
+            _st_list = [dict(s, idx=i + 1) for i, s in enumerate(_st_list)]  # 重解吸收后重编号(防跳号)
+            _p14 = dict(
+                mode="multi-station-fullcover-v5", robot=cfg.get("robot"),
+                wall_u=[round(_U0, 4), round(_U1, 4)],
+                wall_width=round(_U1 - _U0, 4),
+                n_stations=len(_st_list), steps=_steps,
+                step_s=round(max(_steps), 4), s_min=0.30, converged=True,
+                stations=[dict(idx=s["idx"], strip=s["strip"],
+                               center=round((s["strip"][0] + s["strip"][1]) / 2, 4),
+                               dir=s["dir"], band=s["band"], u_robot=s["u_robot"],
+                               width=s["width"], h_max=s["h_max"], h_min=s["h_min"])
+                          for s in _st_list],
+                first_plan_band=_st_list[0]["band"],
+                exec_hint=dict(stations=len(_st_list), walk_list=_walks,
+                               band=_st_list[0]["band"],
+                               motion_list=[],      # 05 动作阶段逐站填充
+                               used_by="仿真+实机(10_station_app.py 的多工位触发都消费本文件)"),
+                note=f"V5 逐站贴合: {len(_st_list)} 站无缝恰好覆盖整墙 "
+                     f"{_U1 - _U0:.2f}m, 条带宽 {min(_steps):.2f}~{max(_steps):.2f}m "
+                     f"各站不同, 每站自己的之字形轨迹; 站间动作重叠恒 1cm, "
+                     f"末站右缘贴墙端")
+            json.dump(_p14, open(os.path.join(run_dir, "multi_station_plan.json"), "w",
+                                 encoding="utf8"), ensure_ascii=False, indent=1)
+            run_stage("14 多工位全景图(逐站走线)",
                       [ISA_PY, "14_multi_station_plan.py", "--run", run_dir,
-                       "--update"], env)
-            _p14 = json.load(open(os.path.join(run_dir, "multi_station_plan.json"),
-                                  encoding="utf8"))
-            JOB["metrics"]["multi"] = {k: _p14[k] for k in
-                                       ("n_stations", "steps", "step_s", "wall_width",
-                                        "band_width", "s_min")}
+                       "--fig-only"], env)
+            _meta = json.load(open(os.path.join(run_dir, "trajectory_meta.json"),
+                                   encoding="utf8"))
+            JOB["metrics"]["multi"] = dict(
+                n_stations=_p14["n_stations"], steps=_steps,
+                step_s=_p14["step_s"], wall_width=_p14["wall_width"],
+                band_width=round(max(_steps), 4), s_min=0.30)
+            log(f"★ V5 逐站贴合划分: {_p14['n_stations']} 站恰好覆盖整墙 "
+                f"{_p14['wall_width']:.2f}m, 各站条带宽 "
+                f"{min(_steps):.2f}~{max(_steps):.2f}m(逐站各自的之字形), "
+                f"站距 walk_list={_walks}")
+        else:
+            _meta = _run03_equal_width("03 轨迹规划(锚点+样条+NN种子快速IK)",
+                                       run_dir, env)
         if _estop_check("轨迹生成(04 可视化前)"):
             return
         run_stage("04 三维可视化", [ISA_PY, "04_visualize_3d.py"], env)
@@ -1416,7 +1603,42 @@ def stage_motion(cfg):
             run_stage("05 天工动作导出(直组装+腿平面IK)",
                       [ISA_PY, "05_export_tiangong.py"], env)
         else:
-            run_stage("05 动作导出(增量MJCF-IK+NN种子)", [MUJ_PY, "05_export_ufo_motion.py"], env)
+            # V5 逐站贴合: 每站条带宽不同 -> 每站导出自己的动作; 站1 动作镜像到
+            # run 根(05b/回放/导出包等既有消费方不变)。旧单/双工位仍单动作。
+            _plan5 = None
+            _plan_p = os.path.join(run_dir, "multi_station_plan.json")
+            if os.path.exists(_plan_p):
+                try:
+                    _plan5 = json.load(open(_plan_p, encoding="utf8"))
+                except Exception:
+                    _plan5 = None
+            if _plan5 and _plan5.get("mode") == "multi-station-fullcover-v5":
+                _motions = []
+                for _st in _plan5["stations"]:
+                    if _estop_check("动作生成(05 逐站导出间)"):
+                        return
+                    _menv = dict(env)
+                    _menv.update({"G1W_CFG": os.path.join(_st["dir"], "cfg.json"),
+                                  "G1W_OUT": _st["dir"]})
+                    run_stage(f"05 动作导出·站{_st['idx']}"
+                              f"(条带 {_st['strip'][0]:.2f}~{_st['strip'][1]:.2f}m, "
+                              f"增量MJCF-IK+NN种子)",
+                              [MUJ_PY, "05_export_ufo_motion.py"], _menv)
+                    _motions.append(os.path.join(_st["dir"], "ufo_motion", ver,
+                                                 "wall_spray_motion.npz"))
+                _mdir1 = os.path.join(_plan5["stations"][0]["dir"],
+                                      "ufo_motion", ver)
+                _root_m = os.path.join(run_dir, "ufo_motion", ver)
+                shutil.rmtree(_root_m, ignore_errors=True)
+                shutil.copytree(_mdir1, _root_m)      # 站1 动作镜像到 run 根
+                _plan5["exec_hint"]["motion_list"] = _motions
+                json.dump(_plan5, open(_plan_p, "w", encoding="utf8"),
+                          ensure_ascii=False, indent=1)
+                log(f"★ V5 逐站动作: {_plan5['n_stations']} 站各自的动作已导出"
+                    f"(站1 已镜像到 run 根)")
+            else:
+                run_stage("05 动作导出(增量MJCF-IK+NN种子)",
+                          [MUJ_PY, "05_export_ufo_motion.py"], env)
             if _estop_check("动作生成(05b 时序图前)"):
                 return
             run_stage("05b 时间序列图", [ISA_PY, "05b_plot_motion.py"], env)
@@ -1547,7 +1769,15 @@ class H(BaseHTTPRequestHandler):
             st["robot_name"] = JOB.get("robot") or "g1"   # 当前产物的机器人(徽章事实来源)
             self._send(200, st)
         elif u.path == "/api/init":
+            # 天工3 下拉在 /api/init 直接排除: 旧标签页/缓存的 JS 仍可能带
+            # robot=tiangong3 发 /api/plan —— 那边有同款硬拒, 双保险
+            _t3_url = (os.environ.get("G1W_T3_APP_URL")
+                       or _ENV_JSON.get("t3_app_url") or "").strip()
+            if not _t3_url:   # 默认: 同主机 8091(20_tiangong_app.py 的默认端口)
+                _h = (self.headers.get("Host") or "127.0.0.1:8090").rsplit(":", 1)[0]
+                _t3_url = f"http://{_h}:8091"
             self._send(200, dict(
+                t3_console=_t3_url,
                 robots={k: {"name": v["name"],
                             # /model/<robot>/<file>: URDFLoader 请求 mesh 时不带任何
                             # query 参数, 机器人信息只能编码进路径 —— 否则 mesh 归属
@@ -1566,7 +1796,8 @@ class H(BaseHTTPRequestHandler):
                                        if v.get("workspace_fig") else None),
                             "ws_stats": ("/fig/" + v["workspace_stats"]
                                          if v.get("workspace_stats") else None)}
-                        for k, v in REGISTRY.items() if not k.startswith("_")},
+                        for k, v in REGISTRY.items()
+                        if not k.startswith("_") and k != "tiangong3"},
                 nn=_nn_status(), ros_live=_ros_live(),
                 figs=_figs()))
         elif u.path.startswith("/fig/"):
@@ -1594,6 +1825,12 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"file": fn})
         body = json.loads(self.rfile.read(n) or b"{}") if n else {}
         if u.path == "/api/plan":
+            # 页面拆分后本站只服务 G1: 天工3 走 20_tiangong_app.py 控制台
+            # (旧标签页缓存的 JS 仍可能带 robot=tiangong3 请求 —— 硬拒兜底)
+            if body.get("robot") == "tiangong3":
+                return self._send(400, {"err": "天工3 已拆分到独立控制台 "
+                                              "(20_tiangong_app.py, 默认 :8091)—— "
+                                              "本页面仅服务 G1"})
             err = self._validate(body)
             if err:
                 return self._send(400, {"err": err})
@@ -1692,6 +1929,12 @@ class H(BaseHTTPRequestHandler):
             threading.Thread(target=_train, daemon=True).start()
             self._send(200, {"ok": True, "robot": robot})
         elif u.path == "/api/robot/start":
+            # 旧标签页/缓存的 JS 仍可能带 robot=tiangong3 启动虚拟规划会话
+            # (与 /api/plan 同口径: 页面拆分后本站只服务 G1)
+            if body.get("robot") == "tiangong3":
+                return self._send(400, {"err": "天工3 已拆分到独立控制台 "
+                                              "(20_tiangong_app.py, 默认 :8091)—— "
+                                              "本页面仅服务 G1"})
             try:
                 return self._send(200, start_robot(
                     posture=("dual" if body.get("posture") == "dual" else "stand"),
@@ -2113,6 +2356,68 @@ def package():
         pth = os.path.join(rd, f)
         if os.path.exists(pth):
             shutil.copy(pth, os.path.join(dst, "trajectory", f))
+    # ---- V5 多工位逐站贴合: 每站自己的动作全部打进包, 并附逐站步距 ----
+    # 旧行为只拷 run 根的 ufo_motion/<ver>(=站1 动作): 离线拿包做多工位接力
+    # 会缺站2..N 的动作和逐站步距 -> 接力只能喷第一站就断。
+    _plan_p = os.path.join(rd, "multi_station_plan.json")
+    _plan5 = None
+    if os.path.exists(_plan_p):
+        try:
+            _plan5 = json.load(open(_plan_p, encoding="utf8"))
+        except Exception:
+            _plan5 = None
+    _relay_md = ""
+    if _plan5 and _plan5.get("mode") == "multi-station-fullcover-v5":
+        _sts = _plan5.get("stations") or []
+        _pkg_ml = []
+        for _st in _sts:
+            _sdir = os.path.join(_st.get("dir", ""), "ufo_motion", ver)
+            if not os.path.isdir(_sdir):
+                log(f"⚠ 执行包: 站{_st.get('idx')} 动作目录缺失({_sdir}) — 跳过")
+                continue
+            _dst_s = os.path.join(dst, "motion", "stations", f"station_{_st['idx']}")
+            os.makedirs(_dst_s, exist_ok=True)
+            for f in ("wall_spray_motion.npz", "wall_spray_motion_qpos.csv",
+                      "motion_meta.json", "replay_motion.mp4",
+                      "fig_replay_contactsheet.png"):
+                p = os.path.join(_sdir, f)
+                if os.path.exists(p):
+                    shutil.copy(p, os.path.join(_dst_s, f))
+            # 逐站墙面走线/轨迹元数据: run 根的 wall_path.csv 只是站1 的,
+            # V5 每站条带不同 -> 每站各带一份(世界系锁定节点按站取)
+            for f in ("wall_path.csv", "trajectory_meta.json", "robot_path.csv"):
+                p = os.path.join(_st.get("dir", ""), f)
+                if os.path.exists(p):
+                    shutil.copy(p, os.path.join(_dst_s, f))
+            _pkg_ml.append(f"motion/stations/station_{_st['idx']}/wall_spray_motion.npz")
+        # 包内计划: 去掉本机绝对路径, 动作路径改成包内相对路径(可搬到别的机器)
+        _pkg_plan = {k: v for k, v in _plan5.items() if k != "stations"}
+        _pkg_plan["stations"] = [
+            {k: v for k, v in s.items() if k != "dir"} for s in _sts]
+        _pkg_plan["exec_hint"] = dict(_plan5.get("exec_hint") or {})
+        _pkg_plan["exec_hint"]["motion_list"] = _pkg_ml
+        json.dump(_pkg_plan, open(os.path.join(dst, "trajectory",
+                                               "multi_station_plan.json"),
+                                 "w", encoding="utf8"), ensure_ascii=False, indent=1)
+        _wl = _plan5.get("exec_hint", {}).get("walk_list") or []
+        _bands = " / ".join(f"{s['strip'][0]:.2f}~{s['strip'][1]:.2f}"
+                            for s in _sts)
+        _relay_md = (
+            "\n## 多工位接力(V5 逐站贴合)\n\n"
+            f"- 站数 **{len(_sts)}**, 整墙 "
+            f"{_plan5.get('wall_width', 0):.2f}m, 各站条带(m): {_bands}\n"
+            f"- 逐站步距 walk_list(m): {[round(float(v), 3) for v in _wl]}\n"
+            "- 每站一个动作: `motion/stations/station_<k>/wall_spray_motion.npz`\n"
+            "  (条带宽度逐站不同, **不能**用同一动作平移复播)\n"
+            "- 站序: 站1 → 站2 → …, 每站喷完由 SONIC 左移 walk_list[k] 再喷下一站;\n"
+            "  逐站步距是站位坐标之差(不是条带宽), 末站动作右缘钉在墙端\n"
+            "- 机器参数: `trajectory/multi_station_plan.json`(站数/步距/条带/动作路径)\n"
+            "- 站位对齐: 机器人首站站位须落在条带 1 的规划站位(见 plan 的 u_robot),\n"
+            "  各站基座 y = 首站 u_robot + walk_list 累计\n"
+            "- 走线数据: `trajectory/wall_path.csv` 只是**站1**的; 每站自己的\n"
+            "  走线在 `motion/stations/station_<k>/wall_path.csv`(世界系锁定按站取)\n")
+        log(f"★ 执行包含多工位接力: {len(_pkg_ml)} 站动作 + 逐站步距 "
+            f"{[round(float(v), 3) for v in _wl]}")
     open(os.path.join(dst, "执行说明-世界系锁定.md"), "w", encoding="utf8").write(
         "# 世界系锁定执行(默认方案)\n\n"
         "喷涂目标锁定在世界系(trajectory/wall_path.csv)。执行时实时读基座位姿,\n"
@@ -2125,7 +2430,8 @@ def package():
         "2. 验证报告: trajectory/base_comp_report.{json,png}\n"
         "   (平移±3cm/偏航±1.5°/倾±0.6° 扰动: 腕心误差无补偿→锁定, 夹角≥60°, 腰±5°)\n"
         "3. motion/wall_spray_motion.npz 为标称轨迹(UFO/MimicLite 预热/回放用);\n"
-        "   真机喷涂以补偿节点输出为准。\n")
+        "   真机喷涂以补偿节点输出为准。\n"
+        + _relay_md)
     ros = JOB.get("artifacts", {}).get("ros")
     if ros and ros.get("dir"):
         shutil.copytree(ros["dir"], os.path.join(dst, "ros_topics"),
@@ -2337,8 +2643,11 @@ details summary{cursor:pointer;color:var(--text2)}
 ::-webkit-scrollbar-thumb{background:#26262a;border-radius:99px;border:3px solid var(--bg1)}
 ::-webkit-scrollbar-track{background:transparent}
 </style></head><body>
-<header><span class=branddot></span><h1>喷涂轨迹工作站</h1><span id=robot_badge class=badge>机器人: -</span>
-<span id=nn_badge class=badge>NN-IK: -</span><span id=ros_badge class=badge>ROS: -</span></header>
+<header><span class=branddot></span><h1>喷涂轨迹工作站 · G1</h1><span id=robot_badge class=badge>机器人: -</span>
+<span id=nn_badge class=badge>NN-IK: -</span><span id=ros_badge class=badge>ROS: -</span>
+<a id=t3link href="http://127.0.0.1:8091" title="天工3 站姿喷涂(同事部署包 v2.0)独立控制台"
+style="margin-left:auto;font-size:12.5px;color:var(--text2);text-decoration:none;
+border:1px solid var(--line);padding:4px 10px;border-radius:8px">天工3 控制台 →</a></header>
 <canvas id=bg3d></canvas>
 <button id=estopExit onclick=doExitRobot() title="退出程序(结束部署进程)">退出程序</button>
 <button id=estop onclick=doEstop() title="软急停: 机器人全身变软(阻尼保护), 程序继续运行">
@@ -2436,6 +2745,7 @@ async function boot(){
   { const sp=localStorage.getItem('spray_posture'); if(sp) $('posture').value=sp; } // 刷新不丢姿态选择
   { const sn=localStorage.getItem('spray_stations'); if(sn) $('station_mode').value=sn; } // 工位模式同理
   loadRobotModel($('robot').value); renderChips(); syncRobotForm($('robot').value);
+  if(init.t3_console) $('t3link').href = init.t3_console;   // 天工3 独立控制台(20_tiangong_app)
   $('ros_badge').textContent = 'ROS: ' + (init.ros_live?'rospy 实发':'topic 记录文件');
 }
 // ---- 机器人切换总入口: 3D/工作区/NN chips/表单参数(dist带·姿态选项·按钮文案) 全部联动 ----

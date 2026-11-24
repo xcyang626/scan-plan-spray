@@ -90,6 +90,17 @@ FR = os.path.join(VER_DIR, "replay_frames")
 os.makedirs(FR, exist_ok=True)
 
 model = mujoco.MjModel.from_xml_path(MJCF)
+# 可选: 把场景里的喷涂墙移到本次规划的实测墙距(点云 wall_x). 天工3 场景的墙
+# geom 名叫 spray_wall; G1 场景没有则忽略. 只影响渲染, 不改动作/物理.
+_wall_x = os.environ.get("G1W_WALL_X", "").strip()
+if _wall_x:
+    try:
+        _gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "spray_wall")
+        if _gid >= 0:
+            model.geom_pos[_gid][0] = float(_wall_x)
+            print(f"[回放] spray_wall x={float(_wall_x):.3f}m (按规划墙距)")
+    except (ValueError, TypeError) as _e:
+        print(f"[回放] G1W_WALL_X 无效({_e}), 用场景默认墙位")
 data = mujoco.MjData(model)
 renderer = mujoco.Renderer(model, 480, 640)
 

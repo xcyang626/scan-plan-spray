@@ -1,0 +1,20 @@
+{
+  "frames": 11417,
+  "duration_s": 228.32,
+  "coverage_width_m": 0.7,
+  "coverage_height_m": 1.0,
+  "rows": 11,
+  "standoff_m": 0.3498,
+  "alpha_deg": {
+    "min": 87.49,
+    "mean": 89.87
+  },
+  "u_range": [
+    0.045,
+    0.756
+  ],
+  "v_range": [
+    0.559,
+    1.585
+  ]
+}

@@ -1,0 +1,30 @@
+{
+ "robot": "tiangong3",
+ "fps": 30.0,
+ "frames": 5006,
+ "duration_s": 166.9,
+ "export": "05_export_tiangong(pchip + 真实URDF腿IK)",
+ "leg_model": "tiangong3_kinematics.leg_ik(真实URDF链, 脚底触地)",
+ "pelvis_z_m": [
+  0.99,
+  0.99
+ ],
+ "leg_fk_pelvis_z_m": [
+  0.99,
+  0.99
+ ],
+ "leg_roundtrip_err_mm": 0.0,
+ "leg_pz_range_m": [
+  0.485,
+  0.9991647023738934
+ ],
+ "pelvis_clipped_frames": [
+  0,
+  0
+ ],
+ "t_wp_source": "trajectory.npz:t_wp",
+ "dt_wp_min_max_s": [
+  0.02,
+  0.1429
+ ]
+}

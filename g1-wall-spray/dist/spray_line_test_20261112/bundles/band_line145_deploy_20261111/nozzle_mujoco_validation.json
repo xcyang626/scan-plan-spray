@@ -1,0 +1,23 @@
+{
+ "plan": "/home/yang/桌面/scan-plan-spray/g1-wall-spray/station/t3_plans/plan_20261111_band_line145",
+ "scene": "/home/yang/桌面/scan-plan-spray/g1-wall-spray/models/tiangong3_mjcf/tiangong3_airbrush_scene.xml",
+ "frames_total": 400,
+ "frames_used": 199,
+ "wall_hit_err_mm": {
+  "max": 5.942804442417306,
+  "mean": 2.3121219221445637,
+  "p95": 5.217419099736931
+ },
+ "nozzle_vs_target_mm": {
+  "max": 2.3169091991273185,
+  "mean": 1.270106134004185,
+  "p95": 2.0016478299543374
+ },
+ "hand_down_err": {
+  "max": 0.2446408482536445,
+  "mean": 0.07963822628960238
+ },
+ "t_wp_source": "trajectory.npz:t_wp",
+ "duration_s": 13.314364345599778,
+ "note": "wall_hit_err 含 05 的 30Hz 三次样条插值; IK 路点误差见 trajectory_meta.json.nozzle_pos_err_mm"
+}
