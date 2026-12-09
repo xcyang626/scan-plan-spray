@@ -1,0 +1,28 @@
+{
+ "source": "wide IK T=200.0s lead=0",
+ "duration_s": 225.98,
+ "time_base": "action.json:step.time_s",
+ "mode": "single_continuous",
+ "lead_s": 0.0,
+ "off_lag_s": 0.0,
+ "stroke_window_s": [
+  9.7,
+  209.67999999999998
+ ],
+ "intervals": [
+  [
+   9.7,
+   209.67999999999998
+  ]
+ ],
+ "events": [
+  {
+   "t": 9.7,
+   "state": 1
+  },
+  {
+   "t": 209.67999999999998,
+   "state": 0
+  }
+ ]
+}

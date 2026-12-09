@@ -39,3 +39,11 @@ g1-wall-spray/station/t3_runs/
 g1-wall-spray/station/t3_trajectories/
 g1-wall-spray/station/t3_plans/
 g1-wall-spray/station/t3_clouds/
+
+# ---- T3 交接包：本机对话原文/生成中间件不入库 ----
+t3_spray_handoff_20261209/raw/
+t3_spray_handoff_20261209/out/
+t3_spray_handoff_20261209/memory/
+t3_spray_handoff_20261209/CONVERSATION.md
+t3_spray_handoff_20261209/CONVERSATION_FULL.jsonl
+t3_spray_handoff_20261209/SHA256SUMS.txt

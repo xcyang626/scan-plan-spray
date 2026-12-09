@@ -348,12 +348,14 @@ class SprayGateSDK:
         self._renew_fut = None
 
     def prepare(self):
+        if self.dry:
+            # dry-run 不连 PLC、不激活、不申请控制权, 只按时间轴打印开关事件.
+            # (2026-11-25: 喷涂机未上电/未连网时 dry-run 也必须能空跑)
+            self.log.info("[spray-sdk-dry] dry-run: 跳过激活/控制权/PLC 连接, 只打印开关事件")
+            return
         ok, snap = self.sdk.ensure_active()
         if not ok:
             raise RuntimeError(f"SDK 未激活/PLC 未连接: {snap}")
-        if self.dry:
-            self.log.info("[spray-sdk-dry] 跳过申请控制权 (dry-run)")
-            return
         tok = self.sdk.acquire(self.client_name, self.lease_s)
         if not tok:
             raise RuntimeError("申请喷涂机控制权失败 (owner 被占用?)")
@@ -411,34 +413,40 @@ class SprayGateSDK:
             self.log.error(f"[spray-sdk] force-off 失败: {exc}")
 
     def shutdown(self):
-        # 9.1 全停: 先按命令组关喷, 再 stop_all 兜底并撤销控制权
-        # (stop_all 已撤销 token, 之后不要再 release, 否则是无效 token)
-        if self.state == 1:
-            self.state = 0
-            try:
-                self._send(self.off_cmds, "shutdown")
-            except Exception as exc:
-                self.log.error(f"[spray-sdk] shutdown OFF 失败: {exc}")
+        """停止动作后必须全停: 不依赖 state/token, 先逐条阻塞发 OFF, 再 stop_all 兜底.
+
+        2026-11-26: 用户反馈 Ctrl-C 后喷涂机仍在喷. 原实现只在 state==1 时发 OFF,
+        OFF 走异步 future, stop_all 失败也不重试, 打断时很容易整条链没发出去.
+        """
+        self._wait_pending(1.0)
+        self.state = 0
         if self.dry:
-            if self.token is not None:
-                try:
-                    self.sdk.release(self.token)
-                    self.log.info("[spray-sdk-dry] 控制权已释放")
-                except Exception:
-                    pass
+            for c in self.off_cmds:
+                self.log.info(f"[spray-sdk-dry] shutdown -> OFF {c}")
             self.token = None
             return
-        try:
-            ok, msg = self.sdk.stop_all()
-            self.log.info(f"[spray-sdk] stop_all: {'OK' if ok else 'FAIL ' + msg}"
+        for c in self.off_cmds:
+            ok, msg = False, "no token"
+            if self.token:
+                try:
+                    ok, msg = self.sdk.command(self.token, c, timeout=1.5)
+                except Exception as exc:
+                    msg = str(exc)
+            self.log.info(f"[spray-sdk] shutdown OFF {c}: {'OK' if ok else 'FAIL ' + msg}")
+        for attempt in (1, 2, 3):
+            try:
+                ok, msg = self.sdk.stop_all(timeout=5.0)
+            except Exception as exc:
+                ok, msg = False, str(exc)
+            self.log.info(f"[spray-sdk] stop_all#{attempt}: {'OK' if ok else 'FAIL ' + msg}"
                           f" (全停并撤销控制权)")
-        except Exception as exc:
-            self.log.error(f"[spray-sdk] stop_all 失败: {exc}")
+            if ok:
+                break
+            time.sleep(0.3)
         self.token = None
         if self.deactivate_on_exit:
             try:
                 ok, info = self.sdk.deactivate()
-                self.log.info(f"[spray-sdk] 停用/释放 PLC: "
-                              f"{'OK' if ok else 'FAIL'} {info}")
+                self.log.info(f"[spray-sdk] 停用/释放 PLC: {'OK' if ok else 'FAIL'} {info}")
             except Exception as exc:
                 self.log.error(f"[spray-sdk] deactivate 失败: {exc}")

@@ -1,0 +1,41 @@
+--- models/tiangong3.urdf.bak_before_toolfix_20261202	2026-12-02 14:23:59.976572619 +0800
++++ models/tiangong3.urdf	2026-12-02 15:48:31.168590299 +0800
+@@ -1090,19 +1090,22 @@
+     <limit lower="-1.3264502315156903" upper="1.3264502315156903" effort="40.0" velocity="18.325957145940457" />
+   </joint>
+   <link name="right_nozzle_link">
+-    <!-- 右手摆设手已删除: 喷嘴刚性固定在 wrist_roll_r_link 的 +y 方向 10cm.
+-         喷嘴点 = 本 link 原点; 喷雾轴 = 本 link 的 -z (与腕部工具轴一致).
+-         默认站姿(底行) +y 即世界正下方, 故喷嘴在腕心正下方 10cm、离墙距离不变. -->
++    <!-- 2026-12-02 修正(用户确认): 旧枪挂在手下方 + 向后 7.5cm, 14cm 枪.
++         喷嘴点 = 本 link 原点 = 腕系 (-0.075, 0, -0.140) = 腕心下方 14cm、
++         向 -x 偏 7.5cm; 喷雾轴 = 本 link 的 -z (与腕部工具轴一致).
++         上一版 -0.1162 是枪身/法兰盘的口(气刷杯), 不是枪管轴心; 14cm 枪的
++         枪口在 0.140 (气刷杯 0.1162 + 枪管 0.024).
++         旧值 (0,+0.10,0) 是训练占位, 在一般姿态下指向世界 +y(侧面), 不是手下方. -->
+     <inertial>
+-      <origin xyz="0 -0.05 0" rpy="0 0 0" />
++      <origin xyz="0.0375 0 0.07" rpy="0 0 0" />
+       <mass value="0.080000" />
+       <inertia ixx="0.000073" ixy="0" ixz="0" iyy="0.000013" iyz="0" izz="0.000073" />
+     </inertial>
+     <visual>
+-      <!-- 10cm 挂杆(腕->喷嘴, 局部 +y): 细灰柱 -->
+-      <origin xyz="0 -0.05 0" rpy="1.5707963267948966 0 0" />
++      <!-- 枪身: 腕心 -> 枪口 (腕系 (0.075,0,0.14) 指向本 link 原点) -->
++      <origin xyz="0.0375 0 0.07" rpy="0 0.491 0" />
+       <geometry>
+-        <cylinder radius="0.006" length="0.10" />
++        <cylinder radius="0.012" length="0.1588" />
+       </geometry>
+       <material name="">
+         <color rgba="0.55 0.60 0.66 1" />
+@@ -1135,7 +1138,7 @@
+     </collision>
+   </link>
+   <joint name="right_nozzle_joint" type="fixed">
+-    <origin xyz="0 0.10 0" rpy="0 0 0" />
++    <origin xyz="-0.075 0 -0.14" rpy="0 0 0" />
+     <parent link="wrist_roll_r_link" />
+     <child link="right_nozzle_link" />
+     <axis xyz="0 0 0" />

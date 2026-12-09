@@ -1,0 +1,103 @@
+{
+  "format": "tiangong_stand_waist3axis_right_arm_action_v3",
+  "stage": "standing_100_percent",
+  "fraction": 1.0,
+  "rate_hz": 50.0,
+  "outputs": [
+    "/hric/robot/stand_cmd",
+    "/arm/cmd"
+  ],
+  "forbidden_outputs": [
+    "/waist/cmd",
+    "/leg/cmd"
+  ],
+  "right_arm_motor_ids": [
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27
+  ],
+  "waist_axes": [
+    "yaw",
+    "roll",
+    "pitch"
+  ],
+  "work_stand_height": 0.85,
+  "height_profile": "per-step from CSV",
+  "stand_height_range_m": [
+    0.695,
+    0.85
+  ],
+  "waist_mapping": "stand_axis=initial_stand_axis+(csv_axis-source_axis_zero)",
+  "source_waist_zero_rad": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "task_speed_scale": 1.0,
+  "metrics": {
+    "duration_s": 144.78,
+    "step_count": 7240,
+    "max_speed_rad_s": [
+      0.08250000000002908,
+      0.08490000000003009,
+      0.08920000000006284,
+      0.5379500000000037,
+      0.12890000000000124,
+      0.08874999999996853,
+      0.12845000000000217,
+      0.12890000000004512,
+      0.09109999999999951,
+      0.03025000000000007
+    ],
+    "max_acceleration_rad_s2": [
+      0.5900000000006594,
+      0.9674999999981573,
+      1.1499999999999704,
+      0.6924999999996517,
+      0.537499999999913,
+      1.0124999999968922,
+      1.3624999999997667,
+      1.6724999999976002,
+      0.41749999999840526,
+      0.2549999999999601
+    ]
+  },
+  "limit_ratios": {
+    "waist_speed": 0.17840000000012568,
+    "waist_acceleration": 0.45999999999998814,
+    "arm_speed": 0.5977222222222264,
+    "arm_acceleration": 0.41812499999940006
+  },
+  "expanded_generation_limits": {
+    "waist_speed_rad_s": 0.5,
+    "waist_acceleration_rad_s2": 2.5,
+    "arm_speed_rad_s": 0.9,
+    "arm_acceleration_rad_s2": 4.0,
+    "stand_axis_ranges_rad": [
+      [
+        -2.2,
+        2.2
+      ],
+      [
+        -0.65,
+        0.65
+      ],
+      [
+        -0.65,
+        0.65
+      ]
+    ]
+  },
+  "local_hardware_retiming": {
+    "mode": "none",
+    "note": "pass-through; task CSV owns start/return and timing"
+  },
+  "hardware_ready": false,
+  "hardware_ready_reason": "requires check-only preflight immediately before execution",
+  "source_trajectory": "/home/xx/yxc/colleague_rebuild_20261202/out/colleague_base100_ik_wide_deploy_20261202/colleague_base100_ik_wide_deploy_20261202/tiangong3_joint_trajectory_10.csv",
+  "action": "stand_waist3axis_right_arm_100_percent.json"
+}

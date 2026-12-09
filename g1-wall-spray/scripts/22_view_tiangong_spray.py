@@ -59,6 +59,11 @@ def main():
                     help="用手腕/手中心作为目标点(不挂喷枪), 不读 nozzle_site")
     a = ap.parse_args()
 
+    # 临时场景必须写在与 --scene 同目录, 否则 meshdir="meshes/" 解析到别的目录
+    global TMP_XML
+    TMP_XML = os.path.join(os.path.dirname(os.path.abspath(a.scene)),
+                           "_view_spray_tmp.xml")
+
     plan = os.path.abspath(a.plan)
     tj = np.load(os.path.join(plan, "trajectory.npz"), allow_pickle=True)
     wall = tj["wall_xyz"].astype(float)

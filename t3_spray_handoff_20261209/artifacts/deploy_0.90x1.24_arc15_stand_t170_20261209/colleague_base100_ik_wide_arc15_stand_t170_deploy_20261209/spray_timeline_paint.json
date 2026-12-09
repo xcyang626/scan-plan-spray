@@ -1,0 +1,28 @@
+{
+ "source": "wide IK T=170.0s lead=3.0 (flocculent transport)",
+ "duration_s": 196.04,
+ "time_base": "action.json:step.time_s",
+ "mode": "single_continuous",
+ "lead_s": 3.0,
+ "off_lag_s": 0.0,
+ "stroke_window_s": [
+  9.7,
+  179.73999999999998
+ ],
+ "intervals": [
+  [
+   6.699999999999999,
+   179.73999999999998
+  ]
+ ],
+ "events": [
+  {
+   "t": 6.699999999999999,
+   "state": 1
+  },
+  {
+   "t": 179.73999999999998,
+   "state": 0
+  }
+ ]
+}
