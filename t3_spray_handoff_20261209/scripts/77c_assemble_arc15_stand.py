@@ -24,7 +24,7 @@ SRC_FILES = [
 
 IK_SH = r"""#!/usr/bin/env bash
 # 天工3 · base-1.0 m · 斜喷广域 0.90x1.24 m（15 行 / 8cm / 半圆弧 / 站立起步）· 统一起始器（2026-12-09）
-#   ./ik_wide.sh [wide] probe|check|dry|paint|glue|two
+#   ./ik_wide.sh [wide] probe|check|dry|nospray|paint|glue|two
 set -eo pipefail
 MODE="${1:-paint}"
 case "$MODE" in wide) MODE="${2:-paint}"; shift 2 || true;; *) shift || true;; esac
@@ -59,11 +59,35 @@ PY
       --stand-height 0.99
     ;;
   dry) exec ./run_paint.sh --spray-dry-run "$@" ;;
+  nospray) exec ./run_nospray.sh "$@" ;;
   paint|spray) exec ./run_paint.sh "$@" ;;
   glue) exec ./run_glue.sh "$@" ;;
   two) exec ./run_two_pass.sh "$@" ;;
-  *) echo "模式只支持 probe / check / dry / paint / glue / two（当前 $MODE）" >&2; exit 2 ;;
+  *) echo "模式只支持 probe / check / dry / nospray / paint / glue / two（当前 $MODE）" >&2; exit 2 ;;
 esac
+"""
+
+NOP_SPRAY = r"""#!/usr/bin/env bash
+# 空喷策略: 机器人按动作走, 完全不启动喷涂机.
+# 不加载 spray timeline, 不 import/连接 sprayer SDK 或 Modbus, 不下任何喷涂命令.
+set -eo pipefail
+cd "$(dirname "$0")"
+ACTION="stand_waist3axis_live_100/stand_waist3axis_right_arm_100_percent.json"
+OUT_DIR="stand_approach_nospray"
+TASK_ACTION="${OUT_DIR}/$(basename "$ACTION")"
+[ -f "$ACTION" ] || { echo "找不到 $ACTION" >&2; exit 1; }
+source /opt/ros/jazzy/setup.bash 2>/dev/null || true
+export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-0}"
+echo "=== 空喷: 机器人动作, 喷涂机不下任何命令 ==="
+python3 66_prepend_pose_approach.py \
+  --action "$ACTION" \
+  --out-dir "$OUT_DIR" \
+  --duration 20 --hold 1.0 \
+  --save-capture captured_before_nospray.json
+python3 30_check_deploy_action.py "$TASK_ACTION" --stand-height 0.99
+python3 play_stand_arm_json.py "$TASK_ACTION" --execute \
+  --tracking-report-only --initial-report-only \
+  --start-approach-s 0 "$@"
 """
 
 SYNC_SH = r"""#!/usr/bin/env bash
@@ -138,6 +162,15 @@ def main():
            "--initial-stand-pitch", "0", "--work-stand-height", "0.99",
            "--output-dir", "stand_waist3axis_live_100", "--pass-through"]
     subprocess.run(cmd, cwd=var, check=True)
+    # standing plans: run_one_pass's 30_check must use the 0.99 planning base
+    p = os.path.join(var, "run_one_pass.sh")
+    if os.path.exists(p):
+        s = open(p).read().replace("--stand-height 0.85", "--stand-height 0.99")
+        open(p, "w").write(s)
+    nop = os.path.join(var, "run_nospray.sh")
+    with open(nop, "w") as f:
+        f.write(NOP_SPRAY)
+    os.chmod(nop, 0o755)
     # copy deposition assets
     for f in ("wide_deposition.png", "still.png", "gun_closeup.png", "wide_metrics.json"):
         s = os.path.join(os.path.dirname(a.metrics), f)
@@ -242,6 +275,7 @@ CV {min(rowcv):.3f}–{max(rowcv):.3f}，(max-min)/mean {min(rowmm):.3f}–{max(
 ssh nvidia@<IP>; cd ~/tour_dome
 ./ik_wide.sh probe
 ./ik_wide.sh check
+./ik_wide.sh nospray   # 空喷: 只动机器人, 完全不启动喷涂机
 ./ik_wide.sh dry
 ./ik_wide.sh glue
 ./ik_wide.sh paint

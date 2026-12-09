@@ -103,6 +103,7 @@ CV 0.001–0.005，(max-min)/mean 0.007–0.035。
 ssh nvidia@<IP>; cd ~/tour_dome
 ./ik_wide.sh probe
 ./ik_wide.sh check
+./ik_wide.sh nospray   # 空喷: 只动机器人, 完全不启动喷涂机
 ./ik_wide.sh dry
 ./ik_wide.sh glue
 ./ik_wide.sh paint

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 天工3 · base-1.0 m · 斜喷广域 0.90x1.24 m（15 行 / 8cm / 半圆弧 / 站立起步）· 统一起始器（2026-12-09）
-#   ./ik_wide.sh [wide] probe|check|dry|paint|glue|two
+#   ./ik_wide.sh [wide] probe|check|dry|nospray|paint|glue|two
 set -eo pipefail
 MODE="${1:-paint}"
 case "$MODE" in wide) MODE="${2:-paint}"; shift 2 || true;; *) shift || true;; esac
@@ -35,8 +35,9 @@ PY
       --stand-height 0.99
     ;;
   dry) exec ./run_paint.sh --spray-dry-run "$@" ;;
+  nospray) exec ./run_nospray.sh "$@" ;;
   paint|spray) exec ./run_paint.sh "$@" ;;
   glue) exec ./run_glue.sh "$@" ;;
   two) exec ./run_two_pass.sh "$@" ;;
-  *) echo "模式只支持 probe / check / dry / paint / glue / two（当前 $MODE）" >&2; exit 2 ;;
+  *) echo "模式只支持 probe / check / dry / nospray / paint / glue / two（当前 $MODE）" >&2; exit 2 ;;
 esac

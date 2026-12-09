@@ -10,7 +10,7 @@
 # 喷涂时序（任务时间基准，66 回位段由播放器自动平移）：
 #   胶水遍：第一行走线瞬间 9.70 s 开（液体，无需提前）
 #   涂料遍：6.70 s 提前开（絮状物从搅拌机到喷头有约 3 s 输送延迟，9.70 s 到喷嘴）
-#   两遍都在最后一行结束关喷（时刻见 spray_timeline_*.json，本档 209.68 s）
+#   两遍都在最后一行结束 128.48 s 关喷
 set -eo pipefail
 cd "$(dirname "$0")"
 
@@ -58,7 +58,7 @@ python3 66_prepend_pose_approach.py \
   --out-dir "$OUT_DIR" \
   --duration 20 --hold 1.0 \
   --save-capture "captured_before_${PASS}.json"
-python3 30_check_deploy_action.py "$TASK_ACTION" --stand-height 0.85
+python3 30_check_deploy_action.py "$TASK_ACTION" --stand-height 0.99
 # 30_check 默认 report-only（不加 --strict）；实机精度达不到规划值时只告警，不判 NO-GO。
 python3 play_stand_arm_json.py "$TASK_ACTION" --execute \
   --spray-timeline "$TL" --spray-backend sdk \
